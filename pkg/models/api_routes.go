@@ -271,9 +271,13 @@ func CollectRoutesForAPITokenUsage(route echo.RouteInfo, requiresJWT bool) {
 
 	// Fork: the lease API is one token permission group with named permissions, so
 	// an agent's token can be limited to it.
-	if perm, has := leaseTokenPermissions[route.Method+" "+route.Path]; has {
-		ensureAPITokenRoutesGroup(apiTokenRoutes, "leases")
-		apiTokenRoutes["leases"][perm] = &RouteDetail{Path: route.Path, Method: route.Method}
+	if perm, has := leaseTokenPermissions[route.Method+" "+strings.Replace(route.Path, "/api/v2/", "/api/v1/", 1)]; has {
+		table := apiTokenRoutes
+		if isV2Path(route.Path) {
+			table = apiTokenRoutesV2
+		}
+		ensureAPITokenRoutesGroup(table, "leases")
+		table["leases"][perm] = &RouteDetail{Path: route.Path, Method: route.Method}
 		return
 	}
 

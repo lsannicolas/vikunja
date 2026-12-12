@@ -26,22 +26,22 @@ import (
 // Fork: agent leases (lsannicolas/vikunja). The structs mirror pkg/models/leases.go.
 
 type leases20261212120000 struct {
-	ID        int64     `xorm:"bigint autoincr not null unique pk"`
-	OwnerID   int64     `xorm:"bigint not null index"`
-	Holder    string    `xorm:"varchar(250) not null"`
-	Title     string    `xorm:"text not null"`
-	Repos     []string  `xorm:"json not null"`
-	Sweep     bool      `xorm:"bool not null default false"`
-	ThreadURL string    `xorm:"text null 'thread_url'"`
-	State     string    `xorm:"varchar(20) not null index"`
-	ExpiresAt time.Time `xorm:"datetime not null index"`
-	EndedAt   time.Time `xorm:"datetime null"`
-	PrsDone   int64     `xorm:"bigint not null default 0"`
-	PrsTotal  int64     `xorm:"bigint not null default 0"`
-	Note      string    `xorm:"text null"`
-	TaskID    int64     `xorm:"bigint not null default 0"`
-	CreatedAt time.Time `xorm:"created not null"`
-	UpdatedAt time.Time `xorm:"updated not null"`
+	ID        int64      `xorm:"bigint autoincr not null unique pk"`
+	OwnerID   int64      `xorm:"bigint not null index"`
+	Holder    string     `xorm:"varchar(250) not null"`
+	Title     string     `xorm:"text not null"`
+	Repos     []string   `xorm:"json not null"`
+	Sweep     string     `xorm:"varchar(100) not null default ''"`
+	ThreadURL string     `xorm:"text null 'thread_url'"`
+	State     string     `xorm:"varchar(20) not null index"`
+	ExpiresAt time.Time  `xorm:"datetime not null index"`
+	EndedAt   *time.Time `xorm:"datetime null"`
+	PrsDone   int64      `xorm:"bigint not null default 0"`
+	PrsTotal  int64      `xorm:"bigint not null default 0"`
+	Note      string     `xorm:"text null"`
+	TaskID    int64      `xorm:"bigint not null default 0"`
+	CreatedAt time.Time  `xorm:"created not null"`
+	UpdatedAt time.Time  `xorm:"updated not null"`
 }
 
 func (leases20261212120000) TableName() string { return "leases" }

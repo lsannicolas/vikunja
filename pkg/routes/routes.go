@@ -498,6 +498,9 @@ func registerAPIRoutesV2(e *echo.Echo, a *echo.Group, noAuthRateLimit, refreshRa
 	// self-register via init()/RegisterAll.
 	a.GET("/ws", ws.UpgradeHandler, noAuthRateLimit)
 
+	// Fork: the same lease routes, for the web UI, whose client only speaks /api/v2.
+	registerLeaseRoutes(a)
+
 	// Resources self-register via init(); RegisterAll runs them all + AutoPatch.
 	apiv2.RegisterAll(api)
 	m, err := mcpmodule.New(api, corsOriginAllowed)
@@ -506,6 +509,17 @@ func registerAPIRoutesV2(e *echo.Echo, a *echo.Group, noAuthRateLimit, refreshRa
 	}
 	m.Register(a)
 	apiv2.RegisterMCPInfo(api, m.ConnectionInfo)
+}
+
+// registerLeaseRoutes mounts the agent lease API (fork) on an authenticated group.
+func registerLeaseRoutes(a *echo.Group) {
+	a.GET("/leases", apiv1.ListLeases)
+	a.POST("/leases", apiv1.AcquireLease)
+	a.POST("/leases/waiters", apiv1.AddLeaseWaiter)
+	a.DELETE("/leases/waiters/:id", apiv1.RemoveLeaseWaiter)
+	a.POST("/leases/:id/renew", apiv1.RenewLease)
+	a.POST("/leases/:id/progress", apiv1.LeaseProgress)
+	a.DELETE("/leases/:id", apiv1.ReleaseLease)
 }
 
 func registerAPIRoutes(a *echo.Group, noAuthRateLimit, refreshRateLimit echo.MiddlewareFunc) {
@@ -590,13 +604,7 @@ func registerAPIRoutes(a *echo.Group, noAuthRateLimit, refreshRateLimit echo.Mid
 	a.POST("/token/test", apiv1.CheckToken)
 
 	// Fork: agent leases (contract: docs/leases.md, token permission group "leases").
-	a.GET("/leases", apiv1.ListLeases)
-	a.POST("/leases", apiv1.AcquireLease)
-	a.POST("/leases/waiters", apiv1.AddLeaseWaiter)
-	a.DELETE("/leases/waiters/:id", apiv1.RemoveLeaseWaiter)
-	a.POST("/leases/:id/renew", apiv1.RenewLease)
-	a.POST("/leases/:id/progress", apiv1.LeaseProgress)
-	a.DELETE("/leases/:id", apiv1.ReleaseLease)
+	registerLeaseRoutes(a)
 	a.GET("/routes", models.GetAvailableAPIRoutesForToken)
 
 	// OAuth 2.0 authorize endpoint — requires authentication.

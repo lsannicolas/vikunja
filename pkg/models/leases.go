@@ -22,6 +22,7 @@ package models
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"html"
@@ -60,7 +61,35 @@ const (
 
 var leaseBucketTitles = []string{leaseBucketWaiting, leaseBucketLeased, leaseBucketReview, leaseBucketDone}
 
-var leaseRepoName = regexp.MustCompile(`^[A-Za-z0-9._-]{1,100}$`)
+var (
+	leaseRepoName  = regexp.MustCompile(`^[A-Za-z0-9._-]{1,100}$`)
+	leaseSweepName = regexp.MustCompile(`^[A-Za-z0-9._/-]{0,100}$`)
+)
+
+// LeaseSweep names the sweep a lease belongs to ("" when it is not one). The contract
+// leaves its type open, so a JSON true is taken as an unnamed sweep ("sweep").
+type LeaseSweep string
+
+func (w *LeaseSweep) UnmarshalJSON(b []byte) error {
+	var v any
+	if err := json.Unmarshal(b, &v); err != nil {
+		return err
+	}
+	switch x := v.(type) {
+	case nil:
+		*w = ""
+	case bool:
+		*w = ""
+		if x {
+			*w = "sweep"
+		}
+	case string:
+		*w = LeaseSweep(strings.TrimSpace(x))
+	default:
+		return fmt.Errorf("sweep must be a name or a boolean")
+	}
+	return nil
+}
 
 // Lease is one agent's hold on a set of repositories.
 type Lease struct {
@@ -69,7 +98,7 @@ type Lease struct {
 	Holder    string     `xorm:"varchar(250) not null" json:"holder"`
 	Title     string     `xorm:"text not null" json:"title"`
 	Repos     []string   `xorm:"json not null" json:"repos"`
-	Sweep     bool       `xorm:"bool not null default false" json:"sweep"`
+	Sweep     LeaseSweep `xorm:"varchar(100) not null default ''" json:"sweep"`
 	ThreadURL string     `xorm:"text null 'thread_url'" json:"thread_url"`
 	State     string     `xorm:"varchar(20) not null index" json:"state"`
 	ExpiresAt time.Time  `xorm:"datetime not null index" json:"expires_at"`
@@ -125,12 +154,12 @@ func (*LeaseWaiter) TableName() string { return "lease_waiters" }
 
 // LeaseRequest is the body of POST /leases and POST /leases/waiters.
 type LeaseRequest struct {
-	Holder     string   `json:"holder"`
-	Title      string   `json:"title"`
-	Repos      []string `json:"repos"`
-	Sweep      bool     `json:"sweep"`
-	TTLMinutes int      `json:"ttl_minutes"`
-	ThreadURL  string   `json:"thread_url"`
+	Holder     string     `json:"holder"`
+	Title      string     `json:"title"`
+	Repos      []string   `json:"repos"`
+	Sweep      LeaseSweep `json:"sweep"`
+	TTLMinutes int        `json:"ttl_minutes"`
+	ThreadURL  string     `json:"thread_url"`
 }
 
 // LeaseConflict names a repo someone else holds.
@@ -188,6 +217,9 @@ func validateLeaseRequest(r *LeaseRequest, waiter bool) error {
 			return leaseInvalid("repo %q is listed twice", repo)
 		}
 		seen[repo] = true
+	}
+	if !leaseSweepName.MatchString(string(r.Sweep)) {
+		return leaseInvalid("sweep must be a short name (letters, digits, . _ / -)")
 	}
 	if r.ThreadURL != "" {
 		u, err := url.Parse(r.ThreadURL)
@@ -254,7 +286,7 @@ func leaseTx(ctx context.Context, a *user.User, fn func(s *xorm.Session, owner *
 		if err == nil || !isLeaseRetryable(err) {
 			return err
 		}
-		time.Sleep(time.Duration(2+rand.IntN(10*(attempt+1))) * time.Millisecond)
+		time.Sleep(time.Duration(2+rand.IntN(10*(attempt+1))) * time.Millisecond) //nolint:gosec // backoff jitter, not a secret
 	}
 	return err
 }
@@ -622,6 +654,13 @@ func getLeaseBoard(s *xorm.Session, owner *user.User) (*leaseBoard, error) {
 			return nil, err
 		}
 	}
+	if view.Position > 50 {
+		// The board opens on its first view, so the kanban comes first.
+		view.Position = 50
+		if _, err := s.ID(view.ID).Cols("position").Update(view); err != nil {
+			return nil, err
+		}
+	}
 	b := &leaseBoard{projectID: p.ID, viewID: view.ID, buckets: map[string]int64{}}
 	for i, title := range leaseBucketTitles {
 		bucket := &Bucket{}
@@ -738,8 +777,8 @@ func leaseDescription(s *xorm.Session, l *Lease) (string, error) {
 	var b strings.Builder
 	b.WriteString("<p>Holder: " + html.EscapeString(l.Holder) + "</p>")
 	b.WriteString("<p>Repos: " + repoTags(l.Repos) + "</p>")
-	if l.Sweep {
-		b.WriteString("<p>Sweep</p>")
+	if l.Sweep != "" {
+		b.WriteString("<p>Sweep: <code>" + html.EscapeString(string(l.Sweep)) + "</code></p>")
 	}
 	b.WriteString(threadLink(l.ThreadURL))
 	b.WriteString("<ul>")

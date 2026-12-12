@@ -18,7 +18,7 @@ package models
 
 import (
 	"context"
-	"errors"
+	"encoding/json"
 	"sync"
 	"testing"
 	"time"
@@ -34,13 +34,13 @@ var leaseUser = &user.User{ID: 1}
 
 func acquire(t *testing.T, holder string, repos ...string) (*Lease, error) {
 	t.Helper()
-	return AcquireLease(context.Background(), leaseUser, &LeaseRequest{Holder: holder, Title: holder + " work", Repos: repos})
+	return AcquireLease(t.Context(), leaseUser, &LeaseRequest{Holder: holder, Title: holder + " work", Repos: repos})
 }
 
 func conflictRepos(t *testing.T, err error) []string {
 	t.Helper()
 	var c *ErrLeaseConflict
-	require.True(t, errors.As(err, &c), "want a conflict, got %v", err)
+	require.ErrorAs(t, err, &c)
 	repos := []string{}
 	for _, x := range c.Conflicts {
 		repos = append(repos, x.Repo)
@@ -131,11 +131,22 @@ func TestLeaseBadInput(t *testing.T) {
 		"ttl":        {Holder: "a", Title: "t", Repos: []string{"x"}, TTLMinutes: 481},
 		"no holder":  {Title: "t", Repos: []string{"x"}},
 		"bad thread": {Holder: "a", Title: "t", Repos: []string{"x"}, ThreadURL: "javascript:alert(1)"},
+		"bad sweep":  {Holder: "a", Title: "t", Repos: []string{"x"}, Sweep: "no spaces"},
 	} {
 		_, err := AcquireLease(ctx, leaseUser, r)
 		var bad *ErrLeaseInvalid
-		assert.True(t, errors.As(err, &bad), "%s: want bad input, got %v", name, err)
+		assert.ErrorAs(t, err, &bad, name)
 	}
+}
+
+func TestLeaseSweepJSON(t *testing.T) {
+	for in, want := range map[string]LeaseSweep{`"fleet-block"`: "fleet-block", `true`: "sweep", `false`: "", `null`: ""} {
+		var r LeaseRequest
+		require.NoError(t, json.Unmarshal([]byte(`{"sweep":`+in+`}`), &r))
+		assert.Equal(t, want, r.Sweep, in)
+	}
+	var r LeaseRequest
+	assert.Error(t, json.Unmarshal([]byte(`{"sweep":3}`), &r))
 }
 
 func TestLeaseLapse(t *testing.T) {
@@ -167,7 +178,7 @@ func TestLeaseLapse(t *testing.T) {
 		assert.ErrorIs(t, err, ErrLeaseGone)
 	})
 	t.Run("lapse on read", func(t *testing.T) {
-		l, err := acquire(t, "reader", "dotfiles")
+		l, err := AcquireLease(ctx, leaseUser, &LeaseRequest{Holder: "reader", Title: "t", Repos: []string{"dotfiles"}})
 		require.NoError(t, err)
 		expireLease(t, l.ID)
 		active, err := ListLeases(ctx, leaseUser, "active")
@@ -181,7 +192,7 @@ func TestLeaseLapse(t *testing.T) {
 		assert.ErrorIs(t, err, ErrLeaseNotFound)
 	})
 	t.Run("someone else's lease is unknown", func(t *testing.T) {
-		l, err := acquire(t, "mine", "raycaststuff")
+		l, err := AcquireLease(ctx, leaseUser, &LeaseRequest{Holder: "mine", Title: "t", Repos: []string{"raycaststuff"}})
 		require.NoError(t, err)
 		_, err = RenewLease(ctx, &user.User{ID: 2}, l.ID, 0)
 		assert.ErrorIs(t, err, ErrLeaseNotFound)
