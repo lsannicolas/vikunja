@@ -1,0 +1,755 @@
+// Vikunja is a to-do list application to facilitate your life.
+// Copyright 2018-present Vikunja and contributors. All rights reserved.
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU Affero General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU Affero General Public License for more details.
+//
+// You should have received a copy of the GNU Affero General Public License
+// along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+package models
+
+// Fork (lsannicolas/vikunja): agent leases. Agents hold a set of repositories for a
+// while; at any instant a repo is held by at most one lease. Every call runs in one
+// transaction that also lapses stale leases and keeps the "Agent leases" board in sync.
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"html"
+	"math/rand/v2"
+	"net/url"
+	"regexp"
+	"strings"
+	"time"
+
+	"code.vikunja.io/api/pkg/db"
+	"code.vikunja.io/api/pkg/events"
+	"code.vikunja.io/api/pkg/user"
+
+	"xorm.io/xorm"
+)
+
+const (
+	LeaseStateActive   = "active"
+	LeaseStateReview   = "review"
+	LeaseStateReleased = "released"
+	LeaseStateLapsed   = "lapsed"
+	LeaseStateWaiting  = "waiting"
+
+	LeaseDefaultTTLMinutes = 240
+	LeaseMaxTTLMinutes     = 480
+	LeaseBoardTitle        = "Agent leases"
+)
+
+// The board's columns, in order. The last one is the kanban view's done bucket.
+const (
+	leaseBucketWaiting = "Waiting"
+	leaseBucketLeased  = "Leased"
+	leaseBucketReview  = "Review"
+	leaseBucketDone    = "Done"
+)
+
+var leaseBucketTitles = []string{leaseBucketWaiting, leaseBucketLeased, leaseBucketReview, leaseBucketDone}
+
+var leaseRepoName = regexp.MustCompile(`^[A-Za-z0-9._-]{1,100}$`)
+
+// Lease is one agent's hold on a set of repositories.
+type Lease struct {
+	ID        int64      `xorm:"bigint autoincr not null unique pk" json:"id"`
+	OwnerID   int64      `xorm:"bigint not null index" json:"-"`
+	Holder    string     `xorm:"varchar(250) not null" json:"holder"`
+	Title     string     `xorm:"text not null" json:"title"`
+	Repos     []string   `xorm:"json not null" json:"repos"`
+	Sweep     bool       `xorm:"bool not null default false" json:"sweep"`
+	ThreadURL string     `xorm:"text null 'thread_url'" json:"thread_url"`
+	State     string     `xorm:"varchar(20) not null index" json:"state"`
+	ExpiresAt time.Time  `xorm:"datetime not null index" json:"expires_at"`
+	EndedAt   *time.Time `xorm:"datetime null" json:"ended_at,omitempty"`
+	PrsDone   int64      `xorm:"bigint not null default 0" json:"prs_done"`
+	PrsTotal  int64      `xorm:"bigint not null default 0" json:"prs_total"`
+	Note      string     `xorm:"text null" json:"note"`
+	TaskID    int64      `xorm:"bigint not null default 0" json:"task_id"`
+	CreatedAt time.Time  `xorm:"created not null" json:"created_at"`
+	UpdatedAt time.Time  `xorm:"updated not null" json:"updated_at"`
+
+	Events []*LeaseEvent `xorm:"-" json:"events"`
+}
+
+func (*Lease) TableName() string { return "leases" }
+
+// LeaseRepo exists only while its repo is held, so its unique index is the invariant.
+type LeaseRepo struct {
+	ID      int64  `xorm:"bigint autoincr not null unique pk" json:"-"`
+	Repo    string `xorm:"varchar(250) not null unique" json:"repo"`
+	LeaseID int64  `xorm:"bigint not null index" json:"lease_id"`
+}
+
+func (*LeaseRepo) TableName() string { return "lease_repos" }
+
+// LeaseEvent is one line of a lease's timeline.
+type LeaseEvent struct {
+	ID       int64     `xorm:"bigint autoincr not null unique pk" json:"-"`
+	LeaseID  int64     `xorm:"bigint not null index" json:"-"`
+	Kind     string    `xorm:"varchar(20) not null" json:"kind"`
+	Note     string    `xorm:"text null" json:"note"`
+	PrsDone  int64     `xorm:"bigint not null default 0" json:"prs_done"`
+	PrsTotal int64     `xorm:"bigint not null default 0" json:"prs_total"`
+	Created  time.Time `xorm:"created not null" json:"created_at"`
+}
+
+func (*LeaseEvent) TableName() string { return "lease_events" }
+
+// LeaseWaiter is a parked request for repos someone else holds.
+type LeaseWaiter struct {
+	ID        int64     `xorm:"bigint autoincr not null unique pk" json:"id"`
+	OwnerID   int64     `xorm:"bigint not null index" json:"-"`
+	Holder    string    `xorm:"varchar(250) not null" json:"holder"`
+	Title     string    `xorm:"text not null" json:"title"`
+	Repos     []string  `xorm:"json not null" json:"repos"`
+	ThreadURL string    `xorm:"text null 'thread_url'" json:"thread_url"`
+	TaskID    int64     `xorm:"bigint not null default 0" json:"task_id"`
+	CreatedAt time.Time `xorm:"created not null" json:"created_at"`
+	State     string    `xorm:"-" json:"state"`
+}
+
+func (*LeaseWaiter) TableName() string { return "lease_waiters" }
+
+// LeaseRequest is the body of POST /leases and POST /leases/waiters.
+type LeaseRequest struct {
+	Holder     string   `json:"holder"`
+	Title      string   `json:"title"`
+	Repos      []string `json:"repos"`
+	Sweep      bool     `json:"sweep"`
+	TTLMinutes int      `json:"ttl_minutes"`
+	ThreadURL  string   `json:"thread_url"`
+}
+
+// LeaseConflict names a repo someone else holds.
+type LeaseConflict struct {
+	Repo      string    `json:"repo"`
+	LeaseID   int64     `json:"lease_id"`
+	Holder    string    `json:"holder"`
+	Title     string    `json:"title"`
+	ExpiresAt time.Time `json:"expires_at"`
+}
+
+// ErrLeaseConflict is returned when any requested repo is held; nothing was taken.
+type ErrLeaseConflict struct {
+	Conflicts []LeaseConflict `json:"conflicts"`
+}
+
+func (e *ErrLeaseConflict) Error() string {
+	return fmt.Sprintf("%d requested repos are held by other leases", len(e.Conflicts))
+}
+
+// ErrLeaseInvalid is bad input (400).
+type ErrLeaseInvalid struct{ Message string }
+
+func (e *ErrLeaseInvalid) Error() string { return e.Message }
+
+var (
+	// ErrLeaseNotFound: no such lease or waiter for this owner (404).
+	ErrLeaseNotFound = errors.New("lease not found")
+	// ErrLeaseGone: the lease was already released or lapsed (410).
+	ErrLeaseGone = errors.New("lease already released or lapsed")
+)
+
+func leaseInvalid(format string, args ...any) error {
+	return &ErrLeaseInvalid{Message: fmt.Sprintf(format, args...)}
+}
+
+func validateLeaseRequest(r *LeaseRequest, waiter bool) error {
+	r.Holder = strings.TrimSpace(r.Holder)
+	r.Title = strings.TrimSpace(r.Title)
+	if r.Holder == "" || len(r.Holder) > 250 {
+		return leaseInvalid("holder is required (at most 250 characters)")
+	}
+	if r.Title == "" {
+		return leaseInvalid("title is required")
+	}
+	if len(r.Repos) == 0 {
+		return leaseInvalid("repos must not be empty")
+	}
+	seen := map[string]bool{}
+	for _, repo := range r.Repos {
+		if !leaseRepoName.MatchString(repo) {
+			return leaseInvalid("repo %q is not a bare GitHub repository name", repo)
+		}
+		if seen[repo] {
+			return leaseInvalid("repo %q is listed twice", repo)
+		}
+		seen[repo] = true
+	}
+	if r.ThreadURL != "" {
+		u, err := url.Parse(r.ThreadURL)
+		if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
+			return leaseInvalid("thread_url must be an http(s) URL")
+		}
+	}
+	if waiter {
+		return nil
+	}
+	return validateTTL(&r.TTLMinutes)
+}
+
+func validateTTL(ttl *int) error {
+	if *ttl == 0 {
+		*ttl = LeaseDefaultTTLMinutes
+	}
+	if *ttl < 1 || *ttl > LeaseMaxTTLMinutes {
+		return leaseInvalid("ttl_minutes must be between 1 and %d", LeaseMaxTTLMinutes)
+	}
+	return nil
+}
+
+// leaseOwner is the user whose board the caller writes to: a bot's owner, else the caller.
+func leaseOwner(s *xorm.Session, a *user.User) (*user.User, error) {
+	u, err := user.GetUserByID(s, a.ID)
+	if err != nil || !u.IsBot() {
+		return u, err
+	}
+	return user.GetUserByID(s, u.BotOwnerID)
+}
+
+func isLeaseRetryable(err error) bool {
+	msg := strings.ToLower(err.Error())
+	for _, m := range []string{
+		"database is locked", "database table is locked", "sqlite_busy", "sqlite_locked", // SQLite
+		"unique constraint failed", "duplicate key value", "duplicate entry", // a racing acquire won
+		"could not serialize", "deadlock", // PostgreSQL, MySQL
+	} {
+		if strings.Contains(msg, m) {
+			return true
+		}
+	}
+	return false
+}
+
+// leaseTx runs fn in its own transaction, retrying while SQLite is busy or a racing
+// acquire took a repo first (the retry then sees the holder and returns a 409).
+func leaseTx(ctx context.Context, a *user.User, fn func(s *xorm.Session, owner *user.User) error) error {
+	var err error
+	for attempt := 0; attempt < 40; attempt++ {
+		s := db.NewSession()
+		err = leaseTxOnce(s, a, fn)
+		if err == nil {
+			err = s.Commit()
+		}
+		if err != nil {
+			_ = s.Rollback()
+			events.CleanupPending(s)
+		} else {
+			events.DispatchPending(ctx, s)
+		}
+		s.Close()
+		if err == nil || !isLeaseRetryable(err) {
+			return err
+		}
+		time.Sleep(time.Duration(2+rand.IntN(10*(attempt+1))) * time.Millisecond)
+	}
+	return err
+}
+
+func leaseTxOnce(s *xorm.Session, a *user.User, fn func(s *xorm.Session, owner *user.User) error) error {
+	// A write first takes SQLite's write lock up front, so busy_timeout queues writers
+	// instead of failing a read-then-write upgrade. Matches no row on every database.
+	if _, err := s.Exec("UPDATE leases SET state = state WHERE id = 0"); err != nil {
+		return err
+	}
+	owner, err := leaseOwner(s, a)
+	if err != nil {
+		return err
+	}
+	if err := lapseLeases(s, time.Now()); err != nil {
+		return err
+	}
+	return fn(s, owner)
+}
+
+// lapseLeases ends every held lease whose time has run out.
+func lapseLeases(s *xorm.Session, now time.Time) error {
+	held := []*Lease{}
+	if err := s.In("state", LeaseStateActive, LeaseStateReview).Find(&held); err != nil {
+		return err
+	}
+	for _, l := range held {
+		if l.ExpiresAt.After(now) {
+			continue
+		}
+		if err := endLease(s, l, LeaseStateLapsed, now); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func endLease(s *xorm.Session, l *Lease, state string, now time.Time) error {
+	if _, err := s.Where("lease_id = ?", l.ID).Delete(&LeaseRepo{}); err != nil {
+		return err
+	}
+	l.State = state
+	l.EndedAt = &now
+	if _, err := s.ID(l.ID).Cols("state", "ended_at").Update(l); err != nil {
+		return err
+	}
+	if err := addLeaseEvent(s, l.ID, state, "", l.PrsDone, l.PrsTotal); err != nil {
+		return err
+	}
+	return syncLeaseCard(s, l)
+}
+
+func addLeaseEvent(s *xorm.Session, leaseID int64, kind, note string, done, total int64) error {
+	_, err := s.Insert(&LeaseEvent{LeaseID: leaseID, Kind: kind, Note: note, PrsDone: done, PrsTotal: total})
+	return err
+}
+
+// AcquireLease takes every requested repo or none of them.
+func AcquireLease(ctx context.Context, a *user.User, r *LeaseRequest) (lease *Lease, err error) {
+	if err := validateLeaseRequest(r, false); err != nil {
+		return nil, err
+	}
+	err = leaseTx(ctx, a, func(s *xorm.Session, owner *user.User) error {
+		held := []*LeaseRepo{}
+		if err := s.In("repo", r.Repos).OrderBy("repo").Find(&held); err != nil {
+			return err
+		}
+		if len(held) > 0 {
+			conflict := &ErrLeaseConflict{}
+			for _, h := range held {
+				other := &Lease{}
+				if _, err := s.ID(h.LeaseID).Get(other); err != nil {
+					return err
+				}
+				conflict.Conflicts = append(conflict.Conflicts, LeaseConflict{
+					Repo: h.Repo, LeaseID: other.ID, Holder: other.Holder, Title: other.Title, ExpiresAt: other.ExpiresAt,
+				})
+			}
+			return conflict
+		}
+
+		lease = &Lease{
+			OwnerID:   owner.ID,
+			Holder:    r.Holder,
+			Title:     r.Title,
+			Repos:     r.Repos,
+			Sweep:     r.Sweep,
+			ThreadURL: r.ThreadURL,
+			State:     LeaseStateActive,
+			ExpiresAt: time.Now().Add(time.Duration(r.TTLMinutes) * time.Minute).UTC().Truncate(time.Second),
+		}
+		if _, err := s.Insert(lease); err != nil {
+			return err
+		}
+		for _, repo := range r.Repos {
+			if _, err := s.Insert(&LeaseRepo{Repo: repo, LeaseID: lease.ID}); err != nil {
+				return err
+			}
+		}
+		if err := addLeaseEvent(s, lease.ID, "acquired", "", 0, 0); err != nil {
+			return err
+		}
+		return syncLeaseCard(s, lease)
+	})
+	return lease, err
+}
+
+// getOwnedLease loads a lease of this owner; someone else's lease is reported as missing.
+func getOwnedLease(s *xorm.Session, owner *user.User, id int64) (*Lease, error) {
+	l := &Lease{}
+	has, err := s.ID(id).Get(l)
+	if err != nil {
+		return nil, err
+	}
+	if !has || l.OwnerID != owner.ID {
+		return nil, ErrLeaseNotFound
+	}
+	return l, nil
+}
+
+func isHeld(l *Lease) bool { return l.State == LeaseStateActive || l.State == LeaseStateReview }
+
+// RenewLease moves a held lease's end to ttl minutes from now.
+func RenewLease(ctx context.Context, a *user.User, id int64, ttl int) (lease *Lease, err error) {
+	if err := validateTTL(&ttl); err != nil {
+		return nil, err
+	}
+	err = leaseTx(ctx, a, func(s *xorm.Session, owner *user.User) error {
+		l, err := getOwnedLease(s, owner, id)
+		if err != nil {
+			return err
+		}
+		if !isHeld(l) {
+			return ErrLeaseGone
+		}
+		l.ExpiresAt = time.Now().Add(time.Duration(ttl) * time.Minute).UTC().Truncate(time.Second)
+		if _, err := s.ID(l.ID).Cols("expires_at").Update(l); err != nil {
+			return err
+		}
+		if err := addLeaseEvent(s, l.ID, "renewed", "", l.PrsDone, l.PrsTotal); err != nil {
+			return err
+		}
+		lease = l
+		return syncLeaseCard(s, l)
+	})
+	return lease, err
+}
+
+// LeaseProgress is the body of POST /leases/{id}/progress.
+type LeaseProgress struct {
+	Note     string `json:"note"`
+	PrsDone  *int64 `json:"prs_done"`
+	PrsTotal *int64 `json:"prs_total"`
+}
+
+// ReportLeaseProgress appends a note to a held lease's timeline.
+func ReportLeaseProgress(ctx context.Context, a *user.User, id int64, p *LeaseProgress) (lease *Lease, err error) {
+	p.Note = strings.TrimSpace(p.Note)
+	if p.Note == "" {
+		return nil, leaseInvalid("note is required")
+	}
+	err = leaseTx(ctx, a, func(s *xorm.Session, owner *user.User) error {
+		l, err := getOwnedLease(s, owner, id)
+		if err != nil {
+			return err
+		}
+		if !isHeld(l) {
+			return ErrLeaseGone
+		}
+		if p.PrsDone != nil {
+			l.PrsDone = *p.PrsDone
+		}
+		if p.PrsTotal != nil {
+			l.PrsTotal = *p.PrsTotal
+		}
+		if l.PrsDone < 0 || l.PrsTotal < 0 || (l.PrsTotal > 0 && l.PrsDone > l.PrsTotal) {
+			return leaseInvalid("prs_done must be between 0 and prs_total")
+		}
+		l.Note = p.Note
+		if _, err := s.ID(l.ID).Cols("note", "prs_done", "prs_total").Update(l); err != nil {
+			return err
+		}
+		if err := addLeaseEvent(s, l.ID, "progress", p.Note, l.PrsDone, l.PrsTotal); err != nil {
+			return err
+		}
+		lease = l
+		return syncLeaseCard(s, l)
+	})
+	return lease, err
+}
+
+// ReleaseLease ends a lease ("released", the default) or parks it in Review, where
+// its repos stay held until a later release. Releasing an ended lease does nothing.
+func ReleaseLease(ctx context.Context, a *user.User, id int64, state string) error {
+	if state == "" {
+		state = LeaseStateReleased
+	}
+	if state != LeaseStateReleased && state != LeaseStateReview {
+		return leaseInvalid(`state must be "released" or "review"`)
+	}
+	return leaseTx(ctx, a, func(s *xorm.Session, owner *user.User) error {
+		l, err := getOwnedLease(s, owner, id)
+		if err != nil {
+			return err
+		}
+		if !isHeld(l) {
+			return nil
+		}
+		if state == LeaseStateReleased {
+			return endLease(s, l, LeaseStateReleased, time.Now())
+		}
+		if l.State == LeaseStateReview {
+			return nil
+		}
+		l.State = LeaseStateReview
+		if _, err := s.ID(l.ID).Cols("state").Update(l); err != nil {
+			return err
+		}
+		if err := addLeaseEvent(s, l.ID, LeaseStateReview, "", l.PrsDone, l.PrsTotal); err != nil {
+			return err
+		}
+		return syncLeaseCard(s, l)
+	})
+}
+
+// LeaseList is the answer of GET /leases: leases, or waiters for state=waiting.
+type LeaseList struct {
+	Leases  []*Lease
+	Waiters []*LeaseWaiter
+}
+
+// ListLeases returns the owner's held ("active", which includes review), ended
+// ("done", the last 100) or waiting leases, lapsing stale ones first.
+func ListLeases(ctx context.Context, a *user.User, state string) (list *LeaseList, err error) {
+	if state == "" {
+		state = "active"
+	}
+	if state != "active" && state != LeaseStateWaiting && state != "done" {
+		return nil, leaseInvalid(`state must be "active", "waiting" or "done"`)
+	}
+	list = &LeaseList{Leases: []*Lease{}, Waiters: []*LeaseWaiter{}}
+	err = leaseTx(ctx, a, func(s *xorm.Session, owner *user.User) error {
+		if state == LeaseStateWaiting {
+			list.Waiters = list.Waiters[:0]
+			if err := s.Where("owner_id = ?", owner.ID).OrderBy("id").Find(&list.Waiters); err != nil {
+				return err
+			}
+			for _, w := range list.Waiters {
+				w.State = LeaseStateWaiting
+			}
+			return nil
+		}
+		list.Leases = list.Leases[:0]
+		q := s.Where("owner_id = ?", owner.ID)
+		if state == "active" {
+			q = q.In("state", LeaseStateActive, LeaseStateReview).OrderBy("id")
+		} else {
+			q = q.In("state", LeaseStateReleased, LeaseStateLapsed).OrderBy("id DESC").Limit(100)
+		}
+		if err := q.Find(&list.Leases); err != nil {
+			return err
+		}
+		return addLeaseEvents(s, list.Leases)
+	})
+	return list, err
+}
+
+func addLeaseEvents(s *xorm.Session, leases []*Lease) error {
+	if len(leases) == 0 {
+		return nil
+	}
+	byID := map[int64]*Lease{}
+	ids := []int64{}
+	for _, l := range leases {
+		l.Events = []*LeaseEvent{}
+		byID[l.ID] = l
+		ids = append(ids, l.ID)
+	}
+	evs := []*LeaseEvent{}
+	if err := s.In("lease_id", ids).OrderBy("id").Find(&evs); err != nil {
+		return err
+	}
+	for _, e := range evs {
+		byID[e.LeaseID].Events = append(byID[e.LeaseID].Events, e)
+	}
+	return nil
+}
+
+// AddLeaseWaiter parks a request; it shows in the Waiting column.
+func AddLeaseWaiter(ctx context.Context, a *user.User, r *LeaseRequest) (waiter *LeaseWaiter, err error) {
+	if err := validateLeaseRequest(r, true); err != nil {
+		return nil, err
+	}
+	err = leaseTx(ctx, a, func(s *xorm.Session, owner *user.User) error {
+		waiter = &LeaseWaiter{OwnerID: owner.ID, Holder: r.Holder, Title: r.Title, Repos: r.Repos, ThreadURL: r.ThreadURL}
+		if _, err := s.Insert(waiter); err != nil {
+			return err
+		}
+		board, err := getLeaseBoard(s, owner)
+		if err != nil {
+			return err
+		}
+		taskID, err := board.createCard(s, owner, waiter.Title, waiterDescription(waiter), leaseBucketWaiting, time.Time{})
+		if err != nil {
+			return err
+		}
+		waiter.TaskID = taskID
+		waiter.State = LeaseStateWaiting
+		_, err = s.ID(waiter.ID).Cols("task_id").Update(waiter)
+		return err
+	})
+	return waiter, err
+}
+
+// RemoveLeaseWaiter drops a parked request and its card.
+func RemoveLeaseWaiter(ctx context.Context, a *user.User, id int64) error {
+	return leaseTx(ctx, a, func(s *xorm.Session, owner *user.User) error {
+		w := &LeaseWaiter{}
+		has, err := s.ID(id).Get(w)
+		if err != nil {
+			return err
+		}
+		if !has || w.OwnerID != owner.ID {
+			return ErrLeaseNotFound
+		}
+		if _, err := s.ID(w.ID).Delete(&LeaseWaiter{}); err != nil {
+			return err
+		}
+		if exists, err := s.ID(w.TaskID).Exist(&Task{}); err != nil || !exists {
+			return err
+		}
+		return (&Task{ID: w.TaskID}).Delete(s, owner)
+	})
+}
+
+// ---- the board ----
+
+type leaseBoard struct {
+	projectID int64
+	viewID    int64
+	buckets   map[string]int64
+}
+
+// getLeaseBoard finds or makes the owner's "Agent leases" project with its four columns.
+func getLeaseBoard(s *xorm.Session, owner *user.User) (*leaseBoard, error) {
+	p := &Project{}
+	has, err := s.Where("owner_id = ? AND title = ? AND is_archived = ?", owner.ID, LeaseBoardTitle, false).OrderBy("id").Get(p)
+	if err != nil {
+		return nil, err
+	}
+	if !has {
+		p = &Project{Title: LeaseBoardTitle, Description: "Agent leases: who holds which repositories. Kept in sync by the lease API."}
+		if err := CreateProject(s, p, owner, false, true); err != nil {
+			return nil, err
+		}
+	}
+	view := &ProjectView{}
+	has, err = s.Where("project_id = ? AND view_kind = ?", p.ID, ProjectViewKindKanban).OrderBy("position, id").Get(view)
+	if err != nil {
+		return nil, err
+	}
+	if !has {
+		view = &ProjectView{ProjectID: p.ID, Title: "Kanban", ViewKind: ProjectViewKindKanban, Position: 400, BucketConfigurationMode: BucketConfigurationModeManual}
+		if err := createProjectView(s, view, owner, false, true); err != nil {
+			return nil, err
+		}
+	}
+	b := &leaseBoard{projectID: p.ID, viewID: view.ID, buckets: map[string]int64{}}
+	for i, title := range leaseBucketTitles {
+		bucket := &Bucket{}
+		has, err := s.Where("project_view_id = ? AND title = ?", view.ID, title).OrderBy("id").Get(bucket)
+		if err != nil {
+			return nil, err
+		}
+		if !has {
+			bucket = &Bucket{Title: title, ProjectViewID: view.ID, Position: float64((i + 1) * 100)}
+			if _, err := s.Insert(bucket); err != nil {
+				return nil, err
+			}
+		}
+		b.buckets[title] = bucket.ID
+	}
+	if view.DoneBucketID != b.buckets[leaseBucketDone] || view.DefaultBucketID != b.buckets[leaseBucketWaiting] {
+		view.DoneBucketID = b.buckets[leaseBucketDone]
+		view.DefaultBucketID = b.buckets[leaseBucketWaiting]
+		if _, err := s.ID(view.ID).Cols("done_bucket_id", "default_bucket_id").Update(view); err != nil {
+			return nil, err
+		}
+	}
+	return b, nil
+}
+
+func (b *leaseBoard) createCard(s *xorm.Session, owner *user.User, title, description, bucket string, due time.Time) (int64, error) {
+	t := &Task{Title: title, Description: description, ProjectID: b.projectID, BucketID: b.buckets[bucket], DueDate: due}
+	if err := createTask(s, t, owner, false, true); err != nil {
+		return 0, err
+	}
+	return t.ID, nil
+}
+
+func leaseBucket(l *Lease) string {
+	switch l.State {
+	case LeaseStateActive:
+		return leaseBucketLeased
+	case LeaseStateReview:
+		return leaseBucketReview
+	}
+	return leaseBucketDone
+}
+
+// syncLeaseCard writes the lease onto its card, making a new card if the owner deleted it.
+func syncLeaseCard(s *xorm.Session, l *Lease) error {
+	owner, err := user.GetUserByID(s, l.OwnerID)
+	if err != nil {
+		return err
+	}
+	board, err := getLeaseBoard(s, owner)
+	if err != nil {
+		return err
+	}
+	due := l.ExpiresAt
+	if !isHeld(l) {
+		due = time.Time{}
+	}
+	desc, err := leaseDescription(s, l)
+	if err != nil {
+		return err
+	}
+	bucket := leaseBucket(l)
+
+	exists := false
+	if l.TaskID != 0 {
+		if exists, err = s.Where("id = ? AND project_id = ?", l.TaskID, board.projectID).Exist(&Task{}); err != nil {
+			return err
+		}
+	}
+	if !exists {
+		if l.TaskID, err = board.createCard(s, owner, l.Title, desc, bucket, due); err != nil {
+			return err
+		}
+		_, err = s.ID(l.ID).Cols("task_id").Update(l)
+		return err
+	}
+
+	card := &Task{Title: l.Title, Description: desc, DueDate: due}
+	if l.PrsTotal > 0 {
+		card.PercentDone = float64(l.PrsDone) / float64(l.PrsTotal)
+	}
+	if _, err := s.ID(l.TaskID).Cols("title", "description", "due_date", "percent_done").Update(card); err != nil {
+		return err
+	}
+	move := &TaskBucket{TaskID: l.TaskID, ProjectViewID: board.viewID, BucketID: board.buckets[bucket], ProjectID: board.projectID}
+	return move.Update(s, owner)
+}
+
+func repoTags(repos []string) string {
+	tags := make([]string, 0, len(repos))
+	for _, r := range repos {
+		tags = append(tags, "<code>"+html.EscapeString(r)+"</code>")
+	}
+	return strings.Join(tags, " ")
+}
+
+func threadLink(u string) string {
+	if u == "" {
+		return ""
+	}
+	e := html.EscapeString(u)
+	return `<p>Thread: <a href="` + e + `">` + e + `</a></p>`
+}
+
+func waiterDescription(w *LeaseWaiter) string {
+	return "<p>Waiting: " + html.EscapeString(w.Holder) + "</p><p>Repos: " + repoTags(w.Repos) + "</p>" + threadLink(w.ThreadURL)
+}
+
+func leaseDescription(s *xorm.Session, l *Lease) (string, error) {
+	evs := []*LeaseEvent{}
+	if err := s.Where("lease_id = ?", l.ID).OrderBy("id").Find(&evs); err != nil {
+		return "", err
+	}
+	var b strings.Builder
+	b.WriteString("<p>Holder: " + html.EscapeString(l.Holder) + "</p>")
+	b.WriteString("<p>Repos: " + repoTags(l.Repos) + "</p>")
+	if l.Sweep {
+		b.WriteString("<p>Sweep</p>")
+	}
+	b.WriteString(threadLink(l.ThreadURL))
+	b.WriteString("<ul>")
+	for _, e := range evs {
+		line := e.Created.UTC().Format("2006-01-02 15:04Z") + " " + e.Kind
+		if e.Note != "" {
+			line += ": " + e.Note
+		}
+		b.WriteString("<li>" + html.EscapeString(line) + "</li>")
+	}
+	b.WriteString("</ul>")
+	return b.String(), nil
+}

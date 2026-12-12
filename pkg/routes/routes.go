@@ -588,6 +588,15 @@ func registerAPIRoutes(a *echo.Group, noAuthRateLimit, refreshRateLimit echo.Mid
 
 	a.GET("/token/test", apiv1.TestToken)
 	a.POST("/token/test", apiv1.CheckToken)
+
+	// Fork: agent leases (contract: docs/leases.md, token permission group "leases").
+	a.GET("/leases", apiv1.ListLeases)
+	a.POST("/leases", apiv1.AcquireLease)
+	a.POST("/leases/waiters", apiv1.AddLeaseWaiter)
+	a.DELETE("/leases/waiters/:id", apiv1.RemoveLeaseWaiter)
+	a.POST("/leases/:id/renew", apiv1.RenewLease)
+	a.POST("/leases/:id/progress", apiv1.LeaseProgress)
+	a.DELETE("/leases/:id", apiv1.ReleaseLease)
 	a.GET("/routes", models.GetAvailableAPIRoutesForToken)
 
 	// OAuth 2.0 authorize endpoint — requires authentication.

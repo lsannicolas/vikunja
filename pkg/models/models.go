@@ -77,6 +77,10 @@ func GetTables() []interface{} {
 		&TimeEntry{},
 		&UserInviteLink{},
 		&UserInviteLinkTeam{},
+		&Lease{},
+		&LeaseRepo{},
+		&LeaseEvent{},
+		&LeaseWaiter{},
 	}
 }
 

@@ -1,0 +1,266 @@
+// Vikunja is a to-do list application to facilitate your life.
+// Copyright 2018-present Vikunja and contributors. All rights reserved.
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU Affero General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU Affero General Public License for more details.
+//
+// You should have received a copy of the GNU Affero General Public License
+// along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+package models
+
+import (
+	"context"
+	"errors"
+	"sync"
+	"testing"
+	"time"
+
+	"code.vikunja.io/api/pkg/db"
+	"code.vikunja.io/api/pkg/user"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+var leaseUser = &user.User{ID: 1}
+
+func acquire(t *testing.T, holder string, repos ...string) (*Lease, error) {
+	t.Helper()
+	return AcquireLease(context.Background(), leaseUser, &LeaseRequest{Holder: holder, Title: holder + " work", Repos: repos})
+}
+
+func conflictRepos(t *testing.T, err error) []string {
+	t.Helper()
+	var c *ErrLeaseConflict
+	require.True(t, errors.As(err, &c), "want a conflict, got %v", err)
+	repos := []string{}
+	for _, x := range c.Conflicts {
+		repos = append(repos, x.Repo)
+	}
+	return repos
+}
+
+// cardBucket returns the title of the board column the lease's card is in.
+func cardBucket(t *testing.T, taskID int64) string {
+	t.Helper()
+	s := db.NewSession()
+	defer s.Close()
+	tb := &TaskBucket{}
+	has, err := s.Where("task_id = ?", taskID).Get(tb)
+	require.NoError(t, err)
+	require.True(t, has, "card %d is on no board column", taskID)
+	b := &Bucket{}
+	_, err = s.ID(tb.BucketID).Get(b)
+	require.NoError(t, err)
+	return b.Title
+}
+
+func expireLease(t *testing.T, id int64) {
+	t.Helper()
+	s := db.NewSession()
+	defer s.Close()
+	_, err := s.ID(id).Cols("expires_at").Update(&Lease{ExpiresAt: time.Now().Add(-time.Minute)})
+	require.NoError(t, err)
+	require.NoError(t, s.Commit())
+}
+
+func TestLeaseConcurrentAcquire(t *testing.T) {
+	db.LoadAndAssertFixtures(t)
+	for round := 0; round < 10; round++ {
+		var wg sync.WaitGroup
+		results := make([]*Lease, 2)
+		errs := make([]error, 2)
+		sets := [][]string{{"alpha", "beta"}, {"beta", "gamma"}}
+		for i := range 2 {
+			wg.Go(func() {
+				results[i], errs[i] = acquire(t, "agent", sets[i]...)
+			})
+		}
+		wg.Wait()
+
+		wins := 0
+		for i := range 2 {
+			if errs[i] == nil {
+				wins++
+				continue
+			}
+			assert.Equal(t, []string{"beta"}, conflictRepos(t, errs[i]))
+		}
+		require.Equal(t, 1, wins, "round %d: exactly one acquire must win: %v", round, errs)
+
+		for _, l := range results {
+			if l != nil {
+				require.NoError(t, ReleaseLease(context.Background(), leaseUser, l.ID, ""))
+			}
+		}
+	}
+}
+
+func TestLeaseAllOrNothing(t *testing.T) {
+	db.LoadAndAssertFixtures(t)
+	first, err := acquire(t, "one", "home-microservices")
+	require.NoError(t, err)
+	assert.Equal(t, LeaseStateActive, first.State)
+	assert.Equal(t, "Leased", cardBucket(t, first.TaskID))
+	assert.WithinDuration(t, time.Now().Add(240*time.Minute), first.ExpiresAt, time.Minute)
+
+	_, err = acquire(t, "two", "vm-orchestrator", "home-microservices")
+	assert.Equal(t, []string{"home-microservices"}, conflictRepos(t, err))
+
+	// Nothing was taken: the free repo of the refused request is still free.
+	second, err := acquire(t, "three", "vm-orchestrator")
+	require.NoError(t, err)
+	assert.NotZero(t, second.ID)
+}
+
+func TestLeaseBadInput(t *testing.T) {
+	db.LoadAndAssertFixtures(t)
+	ctx := context.Background()
+	for name, r := range map[string]*LeaseRequest{
+		"no repos":   {Holder: "a", Title: "t"},
+		"duplicate":  {Holder: "a", Title: "t", Repos: []string{"x", "x"}},
+		"star":       {Holder: "a", Title: "t", Repos: []string{"*"}},
+		"ttl":        {Holder: "a", Title: "t", Repos: []string{"x"}, TTLMinutes: 481},
+		"no holder":  {Title: "t", Repos: []string{"x"}},
+		"bad thread": {Holder: "a", Title: "t", Repos: []string{"x"}, ThreadURL: "javascript:alert(1)"},
+	} {
+		_, err := AcquireLease(ctx, leaseUser, r)
+		var bad *ErrLeaseInvalid
+		assert.True(t, errors.As(err, &bad), "%s: want bad input, got %v", name, err)
+	}
+}
+
+func TestLeaseLapse(t *testing.T) {
+	db.LoadAndAssertFixtures(t)
+	ctx := context.Background()
+	old, err := acquire(t, "sleepy", "knowledge-vault")
+	require.NoError(t, err)
+	expireLease(t, old.ID)
+
+	// The acquire lapses the stale lease inside its own transaction and wins.
+	fresh, err := acquire(t, "awake", "knowledge-vault")
+	require.NoError(t, err)
+	assert.NotEqual(t, old.ID, fresh.ID)
+
+	done, err := ListLeases(ctx, leaseUser, "done")
+	require.NoError(t, err)
+	require.Len(t, done.Leases, 1)
+	assert.Equal(t, LeaseStateLapsed, done.Leases[0].State)
+	assert.NotNil(t, done.Leases[0].EndedAt)
+	assert.Equal(t, "Done", cardBucket(t, old.TaskID))
+
+	t.Run("renew after lapse is gone", func(t *testing.T) {
+		_, err := RenewLease(ctx, leaseUser, old.ID, 0)
+		assert.ErrorIs(t, err, ErrLeaseGone)
+	})
+	t.Run("renew of an expired lease nobody lapsed yet is gone", func(t *testing.T) {
+		expireLease(t, fresh.ID)
+		_, err := RenewLease(ctx, leaseUser, fresh.ID, 30)
+		assert.ErrorIs(t, err, ErrLeaseGone)
+	})
+	t.Run("lapse on read", func(t *testing.T) {
+		l, err := acquire(t, "reader", "dotfiles")
+		require.NoError(t, err)
+		expireLease(t, l.ID)
+		active, err := ListLeases(ctx, leaseUser, "active")
+		require.NoError(t, err)
+		for _, a := range active.Leases {
+			assert.NotEqual(t, l.ID, a.ID)
+		}
+	})
+	t.Run("unknown lease", func(t *testing.T) {
+		_, err := RenewLease(ctx, leaseUser, 99999, 0)
+		assert.ErrorIs(t, err, ErrLeaseNotFound)
+	})
+	t.Run("someone else's lease is unknown", func(t *testing.T) {
+		l, err := acquire(t, "mine", "raycaststuff")
+		require.NoError(t, err)
+		_, err = RenewLease(ctx, &user.User{ID: 2}, l.ID, 0)
+		assert.ErrorIs(t, err, ErrLeaseNotFound)
+	})
+}
+
+func TestLeaseRenewProgressReview(t *testing.T) {
+	db.LoadAndAssertFixtures(t)
+	ctx := context.Background()
+	l, err := acquire(t, "worker", "nexus", "ai-config")
+	require.NoError(t, err)
+
+	renewed, err := RenewLease(ctx, leaseUser, l.ID, 60)
+	require.NoError(t, err)
+	assert.WithinDuration(t, time.Now().Add(time.Hour), renewed.ExpiresAt, time.Minute)
+
+	two, four := int64(2), int64(4)
+	p, err := ReportLeaseProgress(ctx, leaseUser, l.ID, &LeaseProgress{Note: "PR 1 open", PrsDone: &two, PrsTotal: &four})
+	require.NoError(t, err)
+	assert.Equal(t, int64(2), p.PrsDone)
+
+	s := db.NewSession()
+	card := &Task{}
+	_, err = s.ID(l.TaskID).Get(card)
+	s.Close()
+	require.NoError(t, err)
+	assert.InDelta(t, 0.5, card.PercentDone, 0.001)
+	assert.Contains(t, card.Description, "PR 1 open")
+
+	require.NoError(t, ReleaseLease(ctx, leaseUser, l.ID, LeaseStateReview))
+	assert.Equal(t, "Review", cardBucket(t, l.TaskID))
+	_, err = acquire(t, "other", "nexus")
+	assert.Equal(t, []string{"nexus"}, conflictRepos(t, err), "repos stay held in review")
+
+	require.NoError(t, ReleaseLease(ctx, leaseUser, l.ID, ""))
+	assert.Equal(t, "Done", cardBucket(t, l.TaskID))
+	require.NoError(t, ReleaseLease(ctx, leaseUser, l.ID, ""), "a second release does nothing")
+	_, err = acquire(t, "other", "nexus")
+	require.NoError(t, err)
+
+	list, err := ListLeases(ctx, leaseUser, "done")
+	require.NoError(t, err)
+	require.Len(t, list.Leases, 1)
+	kinds := []string{}
+	for _, e := range list.Leases[0].Events {
+		kinds = append(kinds, e.Kind)
+	}
+	assert.Equal(t, []string{"acquired", "renewed", "progress", "review", "released"}, kinds)
+}
+
+func TestLeaseWaiters(t *testing.T) {
+	db.LoadAndAssertFixtures(t)
+	ctx := context.Background()
+	w, err := AddLeaseWaiter(ctx, leaseUser, &LeaseRequest{Holder: "patient", Title: "wants vault", Repos: []string{"knowledge-vault"}})
+	require.NoError(t, err)
+	assert.Equal(t, "Waiting", cardBucket(t, w.TaskID))
+
+	list, err := ListLeases(ctx, leaseUser, LeaseStateWaiting)
+	require.NoError(t, err)
+	require.Len(t, list.Waiters, 1)
+	assert.Equal(t, "patient", list.Waiters[0].Holder)
+
+	require.NoError(t, RemoveLeaseWaiter(ctx, leaseUser, w.ID))
+	list, err = ListLeases(ctx, leaseUser, LeaseStateWaiting)
+	require.NoError(t, err)
+	assert.Empty(t, list.Waiters)
+	assert.ErrorIs(t, RemoveLeaseWaiter(ctx, leaseUser, w.ID), ErrLeaseNotFound)
+}
+
+func TestLeaseBoardIsReused(t *testing.T) {
+	db.LoadAndAssertFixtures(t)
+	_, err := acquire(t, "a", "one")
+	require.NoError(t, err)
+	_, err = acquire(t, "b", "two")
+	require.NoError(t, err)
+
+	s := db.NewSession()
+	defer s.Close()
+	n, err := s.Where("owner_id = ? AND title = ?", 1, LeaseBoardTitle).Count(&Project{})
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), n)
+}
