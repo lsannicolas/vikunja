@@ -1,4 +1,4 @@
-@import "fonts";
+// Fork: no web fonts (ui-kit house rule 5); fonts.scss is no longer imported.
 
 @import "transitions";
 
@@ -102,3 +102,6 @@
 		inset-block-start: 0;
 	}
 }
+
+// Fork: the house look (ui-kit). Last, so it overrides the tokens above.
+@import "house";

@@ -1,0 +1,116 @@
+// Fork (lsannicolas/vikunja): the agent lease board. The lease API is hand-written echo routes (contract in the
+// fork's docs/leases.md), mounted on /api/v2 as well so this client can reach them; it has no generated SDK.
+import {queryOptions, useMutation, useQuery} from '@tanstack/vue-query'
+import {computed, type MaybeRefOrGetter, toValue} from 'vue'
+
+import {client} from '@/client/generated/client.gen'
+import {contextMutationOptions} from './contextMutation'
+import {kanbanKeys} from './kanban'
+
+export const LEASE_BOARD_TITLE = 'Agent leases'
+
+export type LeaseEvent = {
+	kind: string
+	note: string
+	prs_done: number
+	prs_total: number
+	created_at: string
+}
+
+export type Lease = {
+	id: number
+	holder: string
+	title: string
+	repos: string[]
+	sweep: string
+	thread_url: string
+	state: 'active' | 'review' | 'released' | 'lapsed'
+	expires_at: string
+	ended_at?: string
+	prs_done: number
+	prs_total: number
+	note: string
+	task_id: number
+	created_at: string
+	events: LeaseEvent[]
+}
+
+export type LeaseWaiter = {
+	id: number
+	holder: string
+	title: string
+	repos: string[]
+	thread_url: string
+	task_id: number
+	created_at: string
+	state: 'waiting'
+}
+
+export type LeaseBoard = {
+	leases: Lease[]
+	waiters: LeaseWaiter[]
+}
+
+export const leaseKeys = {
+	all: ['leases'] as const,
+	board: () => [...leaseKeys.all, 'board'] as const,
+}
+
+async function getLeases<T>(state: string): Promise<T[]> {
+	const {data} = await client.get({url: '/leases', query: {state}})
+	return (data ?? []) as T[]
+}
+
+export function leaseBoardQuery(enabled: MaybeRefOrGetter<boolean>) {
+	return queryOptions({
+		queryKey: leaseKeys.board(),
+		queryFn: async (): Promise<LeaseBoard> => {
+			const [active, done, waiters] = await Promise.all([
+				getLeases<Lease>('active'),
+				getLeases<Lease>('done'),
+				getLeases<LeaseWaiter>('waiting'),
+			])
+			return {leases: [...active, ...done], waiters}
+		},
+		enabled: () => toValue(enabled),
+		// Agents move cards while the board is open.
+		refetchInterval: 30_000,
+	})
+}
+
+// useLeaseForTask finds the lease or parked request a card on the leases board stands for.
+export function useLeaseForTask(taskId: MaybeRefOrGetter<number>, enabled: MaybeRefOrGetter<boolean>) {
+	const {data: board} = useQuery(leaseBoardQuery(enabled))
+	const item = computed(() => {
+		const id = toValue(taskId)
+		if (!board.value || !toValue(enabled)) return undefined
+		return board.value.leases.find(l => l.task_id === id) ?? board.value.waiters.find(w => w.task_id === id)
+	})
+	return {item, board}
+}
+
+async function refreshBoards(qc: import('@tanstack/vue-query').QueryClient) {
+	await Promise.all([
+		qc.invalidateQueries({queryKey: leaseKeys.all}),
+		// The server moved the card; the lease board is small, so reloading it is cheap.
+		qc.invalidateQueries({queryKey: kanbanKeys.all}),
+	])
+}
+
+export function useReleaseLeaseMutation() {
+	return useMutation(contextMutationOptions({
+		mutationFn: async ({id}: {id: number}) => {
+			await client.delete({url: `/leases/${id}`, query: {state: 'released'}})
+		},
+		onSettled: (_input, qc) => refreshBoards(qc),
+	}))
+}
+
+export function useExtendLeaseMutation() {
+	return useMutation(contextMutationOptions({
+		mutationFn: async ({id, ttlMinutes}: {id: number, ttlMinutes: number}) => {
+			await client.post({url: `/leases/${id}/renew`, body: {ttl_minutes: ttlMinutes}, headers: {'Content-Type': 'application/json'}})
+		},
+		onSettled: (_input, qc) => refreshBoards(qc),
+	}))
+}

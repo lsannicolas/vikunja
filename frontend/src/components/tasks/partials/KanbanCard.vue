@@ -22,7 +22,16 @@
 			alt=""
 			class="tw:w-full"
 		>
-		<div class="p-2">
+		<!-- Fork: a card on the Agent leases board shows its lease and opens the lease sheet. -->
+		<LeaseCardFace
+			v-if="lease"
+			:item="lease"
+			:board="leaseBoard"
+		/>
+		<div
+			v-else
+			class="p-2"
+		>
 			<div class="tw:flex tw:justify-between">
 				<span class="task-id">
 					<Done
@@ -123,6 +132,12 @@
 				/>
 			</div>
 		</div>
+		<LeaseSheet
+			v-if="lease && leaseSheetOpen"
+			:item="lease"
+			:board="leaseBoard"
+			@close="leaseSheetOpen = false"
+		/>
 	</div>
 </template>
 
@@ -139,6 +154,9 @@ import Done from '@/components/misc/Done.vue'
 import Labels from '@/components/tasks/partials/Labels.vue'
 import ChecklistSummary from './ChecklistSummary.vue'
 import CommentCount from './CommentCount.vue'
+import LeaseCardFace from '@/components/leases/LeaseCardFace.vue'
+import LeaseSheet from '@/components/leases/LeaseSheet.vue'
+import {LEASE_BOARD_TITLE, useLeaseForTask} from '@/client/queries/leases'
 
 import {getHexColor, getTaskIdentifier} from '@/helpers/task'
 import type {Task as ITask} from '@/client/generated'
@@ -187,6 +205,10 @@ const projectTitle = computed(() => {
 
 const showTaskPosition = computed(() => window.DEBUG_TASK_POSITION)
 
+const onLeaseBoard = computed(() => projectList.projects[props.task.project_id]?.title === LEASE_BOARD_TITLE)
+const {item: lease, board: leaseBoard} = useLeaseForTask(() => props.task.id, onLeaseBoard)
+const leaseSheetOpen = ref(false)
+
 const {now} = useGlobalNow()
 const isOverdue = computed(() => (
 	!props.task.done &&
@@ -220,6 +242,10 @@ async function toggleTaskDone(task: TaskResponse) {
 }
 
 function openTaskDetail() {
+	if (lease.value) {
+		leaseSheetOpen.value = true
+		return
+	}
 	router.push({
 		name: 'task.detail',
 		params: {id: props.task.id},

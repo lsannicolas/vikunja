@@ -1,4 +1,8 @@
 <template>
+	<div
+		class="ui-aura"
+		aria-hidden="true"
+	/>
 	<Ready>
 		<template v-if="isQuickAddMode && authStore.authUser">
 			<QuickAddOverlay />
@@ -127,6 +131,8 @@ setLanguage(authStore.settings.language ?? DEFAULT_LANGUAGE)
 useColorScheme()
 useTimeTrackingFavicon()
 </script>
+
+<style src="@/styles/ui-base.css" />
 
 <style src="@/styles/tailwind.css" />
 

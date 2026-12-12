@@ -1,0 +1,68 @@
+# Agent leases (fork of go-vikunja/vikunja)
+
+This fork (`lsannicolas/vikunja`) adds agent leases and the home look (`lsannicolas/ui-kit`) to Vikunja.
+It runs as the owner's board at board.lsan.dev.
+
+## Contract
+
+Owner-approved 2026-12-12; binding for the CLI client and the home-microservices service.
+
+Served at `/api/v1` (agents) and, identically, `/api/v2` (the web UI, whose client only speaks v2).
+Auth: `Authorization: Bearer <vikunja API token>` whose permissions include only the `leases` group.
+All times RFC 3339 UTC. Repo names are bare GitHub names (`home-microservices`); `*` is refused, the client expands "all".
+
+```
+POST   /leases                {holder, title, repos[], sweep?, ttl_minutes?=240, thread_url?}
+  201  {id, holder, title, repos[], sweep, expires_at, created_at, ...}
+  409  {conflicts: [{repo, lease_id, holder, title, expires_at}]}   all-or-nothing, nothing taken
+  400  {message}  empty repos, duplicate repos, bad repo name, ttl > 480, bad thread_url or sweep
+POST   /leases/{id}/renew     {ttl_minutes?=240}   200 lease   404 unknown   410 already released/lapsed
+POST   /leases/{id}/progress  {note, prs_done?, prs_total?}   200 lease (appends to the timeline)   404/410 as renew
+DELETE /leases/{id}           {state?: "released"|"review"}  204  ("review": repos stay held until a later DELETE)
+GET    /leases?state=active|waiting|done   200 [lease...] (active includes review; done is the last 100)
+POST   /leases/waiters        {holder, title, repos[], thread_url?}   201 {id, ...}
+DELETE /leases/waiters/{id}   204   404 unknown
+```
+
+A lease: `{id, holder, title, repos, sweep, thread_url, state (active|review|released|lapsed), expires_at,
+ended_at?, prs_done, prs_total, note, task_id, created_at, updated_at, events: [{kind, note, prs_done, prs_total,
+created_at}]}`. A waiter: `{id, holder, title, repos, thread_url, task_id, created_at, state: "waiting"}`.
+
+Details the contract left open, as built:
+
+- `sweep` is the sweep's name (`fleet-block`, shown as `sweep/fleet-block`), `""` when the lease is not a sweep. A
+  JSON `true` is accepted and stored as `"sweep"`.
+- DELETE takes `state` from the JSON body or the query string (`?state=review`). Releasing an ended lease is a 204
+  that does nothing.
+- Leases belong to the token owner's user (a bot token's owner). Another user's lease answers 404; conflicts are
+  global, so a 409 can name a lease of another user.
+- A lease in review still expires at `expires_at`: keep renewing it while the deploy runs.
+
+Token permissions (group `leases`): `read_all`, `create`, `renew`, `progress`, `delete`, `waiters_create`,
+`waiters_delete`. Create the agents' token with all seven and nothing else.
+
+## How it works
+
+- One transaction per call (`pkg/models/leases.go`). It starts with a write so SQLite takes its write lock first
+  (`busy_timeout` then queues writers), lapses every lease past `expires_at`, then does the call. A busy database or a
+  racing acquire that took a repo first is retried, so the loser of a race gets a 409.
+- `lease_repos` holds a row only while its repo is held, so its plain unique index on `repo` is the invariant.
+- The board: the owner's project "Agent leases" (made on first use, kanban first) with buckets Waiting, Leased,
+  Review and Done; Done is the view's done bucket. Each lease and waiter has a card, written in the same transaction.
+  Deleting a card by hand is harmless: the next call makes a new one. Dragging a card does not change its lease.
+- The web UI draws lease cards with `components/leases/LeaseCardFace.vue`; a click opens `LeaseSheet.vue`, where the
+  owner can extend or release (the force-release override).
+
+## Fork changes to carry on an upstream rebase
+
+Backend: `pkg/migration/20261212120000.go`, `pkg/models/leases.go` (+ test), `pkg/routes/api/v1/leases.go`,
+`pkg/webtests/leases_test.go`, `pkg/db/fixtures/lease*.yml`, and small hunks in `pkg/models/models.go`,
+`pkg/models/setup_tests.go`, `pkg/models/api_routes.go` and `pkg/routes/routes.go`.
+
+Frontend: `src/styles/ui-base.css` (ui-kit `base.css`, vendored byte for byte), `src/styles/house.scss` (every
+restyle), `src/client/queries/leases.ts`, `src/components/leases/`, and small hunks in `App.vue`, `global.scss`,
+`common-imports.scss` (system fonts, corners) and `KanbanCard.vue`.
+
+No external requests by default: no web fonts; Unsplash backgrounds are off upstream's default
+(`backgrounds.providers.unsplash.enabled: false`) and this version has no update check; the license check only calls
+out when `license.key` is set.
