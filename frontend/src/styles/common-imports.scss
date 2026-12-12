@@ -10,7 +10,11 @@
 // are defined here.
 //
 
-$family-sans-serif: 'Open Sans', Helvetica, Arial, sans-serif;
+// Fork: system fonts only (ui-kit). No web fonts are served or fetched.
+$family-sans-serif: system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', sans-serif;
+$radius: 12px;
+$radius-small: 6px;
+$radius-large: 18px;
 
 // the default values get overwritten by the definitions above
 @import "bulma-css-variables/sass/utilities/_all";
@@ -18,7 +22,7 @@ $family-sans-serif: 'Open Sans', Helvetica, Arial, sans-serif;
 // mobile minimum width
 $mobile: 320px;
 
-$vikunja-font: 'Quicksand', sans-serif;
+$vikunja-font: ui-rounded, 'SF Pro Rounded', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
 
 $pagination-current-border: var(--primary);
 $navbar-item-active-color: var(--primary);

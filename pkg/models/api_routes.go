@@ -269,6 +269,18 @@ func CollectRoutesForAPITokenUsage(route echo.RouteInfo, requiresJWT bool) {
 		return
 	}
 
+	// Fork: the lease API is one token permission group with named permissions, so
+	// an agent's token can be limited to it.
+	if perm, has := leaseTokenPermissions[route.Method+" "+strings.Replace(route.Path, "/api/v2/", "/api/v1/", 1)]; has {
+		table := apiTokenRoutes
+		if isV2Path(route.Path) {
+			table = apiTokenRoutesV2
+		}
+		ensureAPITokenRoutesGroup(table, "leases")
+		table["leases"][perm] = &RouteDetail{Path: route.Path, Method: route.Method}
+		return
+	}
+
 	target := apiTokenRoutes
 	if isV2Path(route.Path) {
 		target = apiTokenRoutesV2
@@ -339,6 +351,16 @@ func CollectRoutesForAPITokenUsage(route echo.RouteInfo, requiresJWT bool) {
 		}
 	}
 
+}
+
+var leaseTokenPermissions = map[string]string{
+	"GET /api/v1/leases":                "read_all",
+	"POST /api/v1/leases":               "create",
+	"POST /api/v1/leases/:id/renew":     "renew",
+	"POST /api/v1/leases/:id/progress":  "progress",
+	"DELETE /api/v1/leases/:id":         "delete",
+	"POST /api/v1/leases/waiters":       "waiters_create",
+	"DELETE /api/v1/leases/waiters/:id": "waiters_delete",
 }
 
 // Keys derive from all v1 and v2 routes, not registration order (GHSA-j5v7-qcwp-5g32).

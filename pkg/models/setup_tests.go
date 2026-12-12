@@ -86,6 +86,10 @@ func SetupTests() {
 		"oauth_codes",
 		"user_identities",
 		"notifications",
+		"leases",
+		"lease_repos",
+		"lease_events",
+		"lease_waiters",
 	)
 	if err != nil {
 		log.Fatal(err)
