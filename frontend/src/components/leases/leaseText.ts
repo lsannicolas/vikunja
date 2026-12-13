@@ -24,6 +24,20 @@ export function duration(fromIso: string, to: Date): string {
 	return m ? `${h} h ${m} min` : `${h} h`
 }
 
+// How long ago the lease was last renewed ('' when it never was).
+export function renewedAgo(l: Lease, now: Date): string {
+	const r = l.events.filter(e => e.kind === 'renewed').at(-1)
+	return r ? duration(r.created_at, now) : ''
+}
+
+const MAX_TTL_MINUTES = 480
+
+// The ttl_minutes that moves a lease's end 1 h later, within the 8 h a renew may reach.
+export function oneHourMore(l: Lease): number {
+	const left = Math.max(0, Math.round((new Date(l.expires_at).getTime() - Date.now()) / 60_000))
+	return Math.min(MAX_TTL_MINUTES, left + 60)
+}
+
 export function prsText(l: Lease): string {
 	if (l.prs_total > 0) return `${l.prs_done} of ${l.prs_total} PRs`
 	return l.prs_done > 0 ? `${l.prs_done} PRs` : ''

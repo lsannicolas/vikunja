@@ -14,7 +14,7 @@
 			@keydown.esc="emit('close')"
 		>
 			<div class="lease-sheet__head">
-				<p class="lease-sheet__label">
+				<p class="lease-label">
 					{{ label }}
 				</p>
 				<button
@@ -41,7 +41,7 @@
 						<span
 							v-for="repo in item.repos"
 							:key="repo"
-							class="lease-tag"
+							class="lease-tag is-repo"
 						>{{ repo }}</span>
 					</dd>
 				</div>
@@ -106,7 +106,7 @@
 				</li>
 			</ol>
 
-			<div class="lease-sheet__actions">
+			<div class="lease-actions">
 				<a
 					v-if="item.thread_url"
 					class="lease-btn"
@@ -135,7 +135,7 @@
 			</div>
 			<p
 				v-if="lease && held"
-				class="lease-sheet__note"
+				class="lease-note"
 			>
 				Release frees every repo now: the owner's override for a stuck lease.
 			</p>
@@ -148,7 +148,7 @@ import {computed, onMounted, ref, useTemplateRef} from 'vue'
 
 import {type Lease, type LeaseBoard, type LeaseWaiter, useExtendLeaseMutation, useReleaseLeaseMutation} from '@/client/queries/leases'
 import {useGlobalNow} from '@/composables/useGlobalNow'
-import {clock, duration, eventText, isWaiter, prsText, waitingOn} from './leaseText'
+import {clock, duration, eventText, isWaiter, oneHourMore, prsText, renewedAgo, waitingOn} from './leaseText'
 
 const props = defineProps<{
 	item: Lease | LeaseWaiter
@@ -157,7 +157,6 @@ const props = defineProps<{
 
 const emit = defineEmits<{close: []}>()
 
-const MAX_TTL_MINUTES = 480
 const {now} = useGlobalNow()
 const sheet = useTemplateRef<HTMLElement>('sheet')
 onMounted(() => sheet.value?.focus())
@@ -170,10 +169,7 @@ const label = computed(() => {
 	if (!lease.value) return 'Waiting'
 	return lease.value.sweep ? `Lease · sweep/${lease.value.sweep}` : `Lease · ${lease.value.state}`
 })
-const lastRenewed = computed(() => {
-	const r = lease.value?.events.filter(e => e.kind === 'renewed').at(-1)
-	return r ? duration(r.created_at, now.value) : ''
-})
+const lastRenewed = computed(() => lease.value ? renewedAgo(lease.value, now.value) : '')
 
 const releaseLease = useReleaseLeaseMutation()
 const extendLease = useExtendLeaseMutation()
@@ -194,10 +190,9 @@ async function release() {
 
 async function extend() {
 	if (!lease.value) return
-	const left = Math.max(0, Math.round((new Date(lease.value.expires_at).getTime() - Date.now()) / 60_000))
 	busy.value = true
 	try {
-		await extendLease.mutateAsync({id: lease.value.id, ttlMinutes: Math.min(MAX_TTL_MINUTES, left + 60)})
+		await extendLease.mutateAsync({id: lease.value.id, ttlMinutes: oneHourMore(lease.value)})
 	} catch {
 		return
 	} finally {
@@ -205,6 +200,8 @@ async function extend() {
 	}
 }
 </script>
+
+<style lang="scss" scoped src="./lease.scss" />
 
 <style lang="scss" scoped>
 .lease-veil {
@@ -250,67 +247,10 @@ async function extend() {
 	gap: 8px;
 }
 
-.lease-sheet__label {
-	margin: 0;
-	color: var(--faint);
-	font: 600 var(--fs-label) / 1.3 var(--sans);
-	overflow-wrap: anywhere;
-}
-
 .lease-sheet__title {
 	margin: 0;
 	font: 600 20px / 1.25 var(--disp);
 	overflow-wrap: anywhere;
-}
-
-.lease-group {
-	margin: 0;
-	border-radius: var(--r-group);
-	background: var(--card-2);
-	overflow: hidden;
-}
-
-.lease-row {
-	display: flex;
-	justify-content: space-between;
-	gap: 12px;
-	padding: 11px 14px;
-	font-size: var(--fs-body);
-
-	& + & {
-		border-block-start: 1px solid var(--sep);
-	}
-
-	dt {
-		flex: none;
-		color: var(--muted);
-	}
-
-	dd {
-		margin: 0;
-		text-align: end;
-		overflow-wrap: anywhere;
-	}
-
-	.is-mono {
-		font-family: var(--mono);
-		font-size: var(--fs-meta);
-	}
-}
-
-.lease-row__tags {
-	display: flex;
-	flex-wrap: wrap;
-	justify-content: flex-end;
-	gap: 5px;
-}
-
-.lease-tag {
-	padding: 2px 7px;
-	border-radius: var(--r-xs);
-	background: var(--lens-soft);
-	color: var(--muted);
-	font: 500 var(--fs-label) / 1.4 var(--mono);
 }
 
 .lease-timeline {
@@ -332,72 +272,6 @@ async function extend() {
 	time {
 		color: var(--faint);
 		font-variant-numeric: tabular-nums;
-	}
-}
-
-.lease-sheet__actions {
-	display: flex;
-	flex-wrap: wrap;
-	gap: 8px;
-}
-
-.lease-sheet__note {
-	margin: 0;
-	color: var(--faint);
-	font-size: var(--fs-label);
-}
-
-.lease-btn {
-	display: inline-flex;
-	align-items: center;
-	justify-content: center;
-	min-block-size: var(--ctl);
-	padding: 0 14px;
-	border: 0;
-	border-radius: var(--r);
-	background: var(--lens-soft);
-	color: var(--fg);
-	font: 600 var(--fs-meta) / 1 var(--disp);
-	text-decoration: none;
-	cursor: pointer;
-
-	&:hover {
-		background: var(--lens);
-		color: var(--fg);
-	}
-
-	&:focus-visible {
-		outline: 2px solid var(--accent);
-		outline-offset: 2px;
-	}
-
-	&:disabled {
-		opacity: .55;
-		cursor: default;
-	}
-
-	&.is-danger {
-		background: transparent;
-		box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--danger) 60%, transparent);
-		color: var(--danger);
-	}
-
-	&.is-disc {
-		inline-size: var(--ctl);
-		padding: 0;
-		border-radius: 50%;
-	}
-
-	// a touch screen: a 44 px target, drawn thin
-	@media (pointer: coarse) {
-		border: 0 solid transparent;
-		border-block-width: var(--ctl-band);
-		border-radius: var(--round);
-		background-clip: padding-box;
-
-		&.is-disc {
-			border-width: var(--ctl-band);
-		}
 	}
 }
 </style>
