@@ -1,0 +1,14 @@
+Slate
+
+Slate is a modified version of Vikunja (https://vikunja.io), modified by lsannicolas from 2026-12-12.
+Its source is at https://github.com/lsannicolas/vikunja.
+
+Vikunja is copyright 2018-present Vikunja and contributors. The changes are copyright 2026 lsannicolas.
+The whole work, Vikunja and the changes, is licensed under the GNU Affero General Public License, version 3
+or (at your option) any later version: see LICENSE. It comes with no warranty.
+
+Slate is not Vikunja and is not made or endorsed by the Vikunja project. The name Vikunja is kept where it
+names the original work, its file format, its documentation or code that is still upstream's.
+
+What the fork changes, file by file: docs/leases.md and docs/work.md, "Fork changes to carry on an upstream
+rebase".

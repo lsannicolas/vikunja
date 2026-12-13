@@ -208,7 +208,7 @@ test.describe('Trash', () => {
 		await expect(notice).toContainText('This project is in the trash.')
 		await expect(page.locator('[data-cy="taskInTrashNotice"]')).toHaveCount(0)
 		await expect(page).toHaveURL(/\/tasks\/1/)
-		await expect(page).toHaveTitle('Trash | Vikunja')
+		await expect(page).toHaveTitle('Trash | Slate')
 		await expect(page.locator('.global-notification')).not.toContainText('This project is in the trash')
 		await notice.getByRole('button', {name: 'Restore', exact: true}).click()
 

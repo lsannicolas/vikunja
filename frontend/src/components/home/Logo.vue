@@ -8,6 +8,7 @@ import { useColorScheme } from '@/composables/useColorScheme'
 import LogoFull from '@/assets/logo-full.svg?component'
 import LogoFullPride from '@/assets/logo-full-pride.svg?component'
 import {MILLISECONDS_A_HOUR} from '@/constants/date'
+import {APP_NAME} from '@/branding'
 
 const now = useNow({
 	interval: MILLISECONDS_A_HOUR,
@@ -39,13 +40,13 @@ const CustomLogo = computed(() => {
 	<div>
 		<Logo
 			v-if="!CustomLogo"
-			alt="Vikunja"
+			:alt="APP_NAME"
 			class="logo"
 		/>
 		<img
 			v-else
 			:src="CustomLogo"
-			alt="Vikunja"
+			:alt="APP_NAME"
 			class="logo"
 		>
 	</div>

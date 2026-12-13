@@ -270,3 +270,25 @@ html:root {
 		max-inline-size: 360px;
 	}
 }
+
+// Slate shows none of Vikunja's mascot art (NOTICE): not the llama under the login form (nor the room kept for it) or
+// on an empty overview, nor the night-sky llama behind the offline message, whose words then take the text colour.
+html:root {
+	.no-auth-wrapper {
+		background-image: none;
+		padding-block-end: var(--sp-6);
+	}
+
+	.llama-cool {
+		display: none;
+	}
+
+	.app.offline {
+		background-image: none;
+	}
+
+	.offline-message,
+	.offline-message .title {
+		color: var(--fg);
+	}
+}
