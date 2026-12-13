@@ -726,7 +726,7 @@ defineExpose({openFilePicker})
 		box-shadow: var(--shadow-md);
 		background: var(--primary);
 		padding: 1rem;
-		color: $white; // Should always be white because of the background, regardless of the theme
+		color: var(--primary-invert); // the words that go on --primary
 		inline-size: 100%;
 		max-inline-size: 300px;
 	}

@@ -2,7 +2,8 @@
 // ui-base.css is ui-kit's base.css, vendored byte for byte. global.scss imports it after Vikunja's own tokens, whose
 // --border, --danger and --info would otherwise replace the kit's, and this file after it. This file maps Vikunja's own
 // tokens onto it and restyles the few surfaces whose colours are not tokens. Everything the fork changes about how
-// Vikunja looks lives here, so an upstream rebase only has to carry this file and its one import.
+// Vikunja looks lives here, so an upstream rebase only has to carry this file and its one import, plus two lines in
+// GanttRowBars.vue and Attachments.vue that read --primary-invert where upstream writes white.
 
 // Every colour is base.css's: <html data-app="slate"> picks Slate's identity there, and useColorScheme.ts sets
 // data-ui-scheme beside Vikunja's own html.dark / html.light. Vikunja builds its tints from the accent's hsl parts,
@@ -43,6 +44,8 @@
 	--input-placeholder-color: var(--faint);
 	--link: var(--accent);
 	--link-hover: color-mix(in srgb, var(--accent) 80%, var(--fg));
+	// Words on --primary (tags, the picked day, plain Gantt bars, the drop hint): #fff is 1.8:1 on the dark accent.
+	--primary-invert: var(--accent-ink);
 	--success: var(--ok);
 	--success-text: var(--ok);
 	--danger-text: var(--danger);

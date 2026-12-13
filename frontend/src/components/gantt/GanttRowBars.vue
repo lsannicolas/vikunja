@@ -213,7 +213,7 @@ import dayjs from 'dayjs'
 import {useI18n} from 'vue-i18n'
 
 import type {GanttBarModel} from '@/composables/useGanttBar'
-import {getTextColor, LIGHT} from '@/helpers/color/getTextColor'
+import {getTextColor} from '@/helpers/color/getTextColor'
 import {getNaturalDayCount} from '@/helpers/time/roundToNaturalDayBoundary'
 
 import GanttBarPrimitive from './primitives/GanttBarPrimitive.vue'
@@ -420,7 +420,8 @@ function getBarTextColor(bar: GanttBarModel) {
 		return getTextColor(bar.meta.color)
 	}
 
-	return LIGHT
+	// The bar is var(--primary), so its words are the theme's text-on-primary colour, not a fixed white.
+	return 'var(--primary-invert)'
 }
 
 function getBarAriaLabel(bar: GanttBarModel): string {
