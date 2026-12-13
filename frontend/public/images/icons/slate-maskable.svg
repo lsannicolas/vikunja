@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Slate">
+  <!-- Maskable: full bleed for the platform's mask. The mark is the master's at 13/16, so all of it sits inside the
+       central safe circle (radius 204.8); its farthest corner is 174 from the centre. -->
+  <defs>
+    <radialGradient id="aura-iris" cx="92" cy="61" r="384" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#a18bf3" stop-opacity=".16"/>
+      <stop offset="1" stop-color="#a18bf3" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="aura-gold" cx="461" cy="486" r="358" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#d2a249" stop-opacity=".15"/>
+      <stop offset="1" stop-color="#d2a249" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="lift-glow">
+      <stop offset="0" stop-color="#a18bf3" stop-opacity=".66"/>
+      <stop offset="1" stop-color="#a18bf3" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="lit" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#bcaafb"/>
+      <stop offset="1" stop-color="#8f76e8"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" fill="#0a0d13"/>
+  <rect width="512" height="512" fill="url(#aura-iris)"/>
+  <rect width="512" height="512" fill="url(#aura-gold)"/>
+  <g transform="translate(48 48) scale(.8125)">
+    <!-- the lifted card's light falls on the slate and the empty slot, under the chalk -->
+    <ellipse transform="translate(256 182) rotate(-10)" cy="43" rx="151" ry="88" fill="url(#lift-glow)"/>
+    <g fill="#e8eef5">
+      <!-- one flat chalk, about 6.5:1 on the tile: present at 60 pt, still quieter than the lit card -->
+      <g fill-opacity=".62">
+        <rect x="82" y="254" width="104" height="64" rx="19"/>
+        <rect x="82" y="330" width="104" height="64" rx="19"/>
+        <rect x="204" y="330" width="104" height="64" rx="19"/>
+        <rect x="326" y="254" width="104" height="64" rx="19"/>
+      </g>
+      <!-- where the picked-up card was -->
+      <rect x="204" y="254" width="104" height="64" rx="19" fill-opacity=".13"/>
+    </g>
+    <g transform="translate(256 182) rotate(-10)">
+      <rect x="-84" y="-52" width="168" height="104" rx="30" fill="url(#lit)"/>
+      <path d="M-53 -50h106" stroke="#fff" stroke-opacity=".55" stroke-width="4" stroke-linecap="round"/>
+      <rect x="-57" y="-25" width="90" height="17" rx="8.5" fill="#0a0d13" opacity=".5"/>
+      <rect x="-57" y="6" width="53" height="17" rx="8.5" fill="#0a0d13" opacity=".32"/>
+    </g>
+  </g>
+</svg>

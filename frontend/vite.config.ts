@@ -171,19 +171,33 @@ function getBuildConfig(env: Record<string, string>) {
 				injectRegister: false,
 				useCredentials: true,
 				manifest: {
-					name: 'Vikunja',
-					short_name: 'Vikunja',
-					theme_color: '#1973ff',
+					name: 'Slate',
+					short_name: 'Slate',
+					theme_color: '#0a0d13',
 					icons: [
+						{
+							src: './images/icons/slate.svg',
+							sizes: 'any',
+							type: 'image/svg+xml',
+							purpose: 'any',
+						},
 						{
 							src: './images/icons/android-chrome-192x192.png',
 							sizes: '192x192',
 							type: 'image/png',
+							purpose: 'any',
 						},
 						{
 							src: './images/icons/android-chrome-512x512.png',
 							sizes: '512x512',
 							type: 'image/png',
+							purpose: 'any',
+						},
+						{
+							src: './images/icons/slate-maskable.svg',
+							sizes: 'any',
+							type: 'image/svg+xml',
+							purpose: 'maskable',
 						},
 						{
 							src: './images/icons/icon-maskable.png',
@@ -194,7 +208,7 @@ function getBuildConfig(env: Record<string, string>) {
 					],
 					start_url: '.',
 					display: 'standalone',
-					background_color: '#000000',
+					background_color: '#0a0d13',
 					share_target: {
 						action: './',
 						method: 'GET',
