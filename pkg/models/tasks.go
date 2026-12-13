@@ -1506,6 +1506,14 @@ func (t *Task) updateSingleTaskInViews(s *xorm.Session, a web.Auth, fields []str
 		}
 	}
 
+	// Fork: done and another project move a claimed work item's card out of Doing and Review, so they are refused
+	// like a drag until its claim is released (docs/work.md).
+	if t.Done != ot.Done || t.ProjectID != ot.ProjectID {
+		if err := checkClaimedCardMove(s, t.ID, 0); err != nil {
+			return err
+		}
+	}
+
 	if err := validateTaskLimits(t, &ot); err != nil {
 		return err
 	}

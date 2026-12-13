@@ -23,6 +23,7 @@ package models
 import (
 	"context"
 	"errors"
+	"net/http"
 	"slices"
 	"sort"
 	"strconv"
@@ -32,6 +33,7 @@ import (
 	"code.vikunja.io/api/pkg/notifications"
 	"code.vikunja.io/api/pkg/richtext"
 	"code.vikunja.io/api/pkg/user"
+	"code.vikunja.io/api/pkg/web"
 
 	"xorm.io/xorm"
 )
@@ -44,6 +46,11 @@ const (
 
 	workRepoLabelPrefix = "repo:"
 	workDoneListLimit   = 100
+	// workLapseCleared is the lease event the owner's clear-lapse adds to a lapsed claim.
+	workLapseCleared = "cleared"
+
+	// ErrCodeWorkItemClaimed is the fork's code for a work refusal answered by a Vikunja route (a card move).
+	ErrCodeWorkItemClaimed = 90001
 )
 
 // The Work board's columns, in order: the first is the default bucket, the last the done bucket.
@@ -70,6 +77,7 @@ type WorkItem struct {
 	Labels      []string   `json:"labels"`
 	URL         string     `json:"url"`
 	Claim       *WorkClaim `json:"claim,omitempty"`
+	Lapsed      *WorkLapse `json:"lapsed,omitempty"`
 	Prs         []string   `json:"prs"`
 	NotesCount  int64      `json:"notes_count"`
 	CreatedAt   time.Time  `json:"created_at"`
@@ -83,6 +91,17 @@ type WorkClaim struct {
 	LeaseID   int64     `json:"lease_id"`
 	ExpiresAt time.Time `json:"expires_at"`
 	CreatedAt time.Time `json:"created_at"`
+}
+
+// WorkLapse is the item's last claim when it lapsed (its holder stopped renewing), until the item is claimed again
+// or the owner clears it: the item is back in Ready, but its holder may have left pull requests open.
+type WorkLapse struct {
+	Holder    string    `json:"holder"`
+	ThreadURL string    `json:"thread_url"`
+	LeaseID   int64     `json:"lease_id"`
+	LapsedAt  time.Time `json:"lapsed_at"`
+	PrsDone   int64     `json:"prs_done"`
+	PrsTotal  int64     `json:"prs_total"`
 }
 
 // WorkNewItem is the body of POST /work.
@@ -118,6 +137,29 @@ type ErrWorkConflict struct {
 }
 
 func (e *ErrWorkConflict) Error() string { return "work item: " + e.Reason }
+
+// HTTPError answers a refusal that reaches Vikunja's own handlers (the owner's card move) as a 409 that carries the
+// refusal in its details. The work routes answer it themselves.
+func (e *ErrWorkConflict) HTTPError() web.HTTPError {
+	message := "The work item is " + e.Reason + "."
+	if e.Reason == "claimed" {
+		message = "The work item is claimed by " + holderWords(e.Holder) + ": release the claim before moving it out of Doing or Review."
+	}
+	return web.HTTPError{HTTPCode: http.StatusConflict, Code: ErrCodeWorkItemClaimed, Message: message, Details: e}
+}
+
+// holderWords is how a message names a holder, without its middle dots: "T3 · Fleet block sweep" (the machine, then
+// the thread) is "T3 (Fleet block sweep)", as the web UI says it.
+func holderWords(holder string) string {
+	parts := strings.Split(holder, "·")
+	for i := range parts {
+		parts[i] = strings.TrimSpace(parts[i])
+	}
+	if len(parts) == 1 {
+		return parts[0]
+	}
+	return parts[0] + " (" + strings.Join(parts[1:], ", ") + ")"
+}
 
 // ErrWorkItemNotFound: no such item in the owner's Work project (404).
 var ErrWorkItemNotFound = errors.New("work item not found")
@@ -209,6 +251,29 @@ func claimOf(s *xorm.Session, taskID int64) (*Lease, error) {
 		return nil, &ErrWorkConflict{Reason: "not_claimed"}
 	}
 	return l, err
+}
+
+// checkClaimedCardMove refuses a card move by hand (Vikunja's task bucket route, or its task update when done or the
+// project changes) that would take a claimed item out of Doing and Review: the owner releases the claim first, so a
+// claimed item never sits where it looks free, and a move that races an agent's claim is refused instead of undoing
+// it (409 claimed). bucketID 0 is a move that leaves both columns whatever the bucket. The claim's own moves do not
+// pass here. A claim past its end counts as lapsed.
+func checkClaimedCardMove(s *xorm.Session, taskID, bucketID int64) error {
+	l, err := heldClaim(s, taskID)
+	if err != nil || l == nil || !l.ExpiresAt.After(time.Now()) {
+		return err
+	}
+	if bucketID != 0 {
+		target := &Bucket{}
+		if _, err := s.ID(bucketID).Get(target); err != nil {
+			return err
+		}
+		if target.Title == workDoing || target.Title == workReview {
+			return nil
+		}
+	}
+	ends := l.ExpiresAt.UTC()
+	return &ErrWorkConflict{Reason: "claimed", Holder: l.Holder, ExpiresAt: &ends}
 }
 
 // syncClaimedItem moves a claimed item's card with its claim: to Doing when claimed, to Review when the claim goes
@@ -572,7 +637,62 @@ func UnclaimWorkItem(ctx context.Context, a *user.User, ref, note string) (item 
 	return item, err
 }
 
+// ClearWorkItemLapse is the owner's "seen" on a lapsed claim: the item stops showing it. The claim's lease keeps
+// the lapse on its timeline, with a "cleared" line after it. An item without an uncleared lapse is 409 not_lapsed.
+func ClearWorkItemLapse(ctx context.Context, a *user.User, ref string) (item *WorkItem, err error) {
+	err = workItemTx(ctx, a, ref, func(s *xorm.Session, _ *user.User, b *leaseBoard, t *Task) error {
+		lapses, err := workItemLapses(s, []int64{t.ID})
+		if err != nil {
+			return err
+		}
+		l := lapses[t.ID]
+		if l == nil {
+			return &ErrWorkConflict{Reason: "not_lapsed"}
+		}
+		if err := addLeaseEvent(s, l.ID, workLapseCleared, "", l.PrsDone, l.PrsTotal); err != nil {
+			return err
+		}
+		item, err = loadWorkItem(s, b, t.ID)
+		return err
+	})
+	return item, err
+}
+
 // ---- reading items ----
+
+// workItemLapses is each item's last claim where that claim lapsed and the owner has not cleared it. A claim since
+// (held or not) is the last claim, so claiming an item again ends its lapse.
+func workItemLapses(s *xorm.Session, taskIDs []int64) (map[int64]*Lease, error) {
+	claims := []*Lease{}
+	if err := s.In("work_item", taskIDs).OrderBy("id").Find(&claims); err != nil {
+		return nil, err
+	}
+	lapsed := map[int64]*Lease{}
+	for _, c := range claims {
+		lapsed[c.WorkItem] = c // in id order, so the last claim stays
+	}
+	ids := []int64{}
+	for item, c := range lapsed {
+		if c.State != LeaseStateLapsed {
+			delete(lapsed, item)
+			continue
+		}
+		ids = append(ids, c.ID)
+	}
+	if len(ids) == 0 {
+		return lapsed, nil
+	}
+	cleared := []*LeaseEvent{}
+	if err := s.Where("kind = ?", workLapseCleared).In("lease_id", ids).Find(&cleared); err != nil {
+		return nil, err
+	}
+	for item, c := range lapsed {
+		if slices.ContainsFunc(cleared, func(e *LeaseEvent) bool { return e.LeaseID == c.ID }) {
+			delete(lapsed, item)
+		}
+	}
+	return lapsed, nil
+}
 
 func loadWorkItem(s *xorm.Session, b *leaseBoard, taskID int64) (*WorkItem, error) {
 	t := &Task{}
@@ -677,6 +797,10 @@ func loadWorkItems(s *xorm.Session, b *leaseBoard, tasks []*Task) ([]*WorkItem, 
 	if err != nil {
 		return nil, err
 	}
+	lapses, err := workItemLapses(s, ids)
+	if err != nil {
+		return nil, err
+	}
 	if err := addCommentCountToTasks(s, ids, byID); err != nil {
 		return nil, err
 	}
@@ -717,6 +841,16 @@ func loadWorkItems(s *xorm.Session, b *leaseBoard, tasks []*Task) ([]*WorkItem, 
 				LeaseID:   l.ID,
 				ExpiresAt: l.ExpiresAt.UTC(),
 				CreatedAt: l.CreatedAt.UTC(),
+			}
+		} else if l := lapses[t.ID]; l != nil {
+			// A claim lapses when its time runs out, however late a call notices it.
+			item.Lapsed = &WorkLapse{
+				Holder:    l.Holder,
+				ThreadURL: l.ThreadURL,
+				LeaseID:   l.ID,
+				LapsedAt:  l.ExpiresAt.UTC(),
+				PrsDone:   l.PrsDone,
+				PrsTotal:  l.PrsTotal,
 			}
 		}
 		if p := prs[t.ID]; p != nil {

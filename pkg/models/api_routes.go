@@ -366,21 +366,22 @@ var agentWorkCreate = agentPermission{"work", "create"}
 // this table rather than from the one route each permission stores. work.create_ready has no route of its
 // own: it also allows POST /work, which then may land in Ready.
 var agentTokenPermissions = map[string]agentPermission{
-	"GET /api/v1/leases":                {"leases", "read_all"},
-	"POST /api/v1/leases":               {"leases", "create"},
-	"POST /api/v1/leases/:id/renew":     {"leases", "renew"},
-	"POST /api/v1/leases/:id/progress":  {"leases", "progress"},
-	"DELETE /api/v1/leases/:id":         {"leases", "delete"},
-	"POST /api/v1/leases/waiters":       {"leases", "waiters_create"},
-	"DELETE /api/v1/leases/waiters/:id": {"leases", "waiters_delete"},
-	"GET /api/v1/work":                  {"work", "read_all"},
-	"GET /api/v1/work/:ref":             {"work", "read_all"},
-	"POST /api/v1/work":                 agentWorkCreate,
-	"POST /api/v1/work/:ref/claim":      {"work", "claim"},
-	"POST /api/v1/work/:ref/note":       {"work", "note"},
-	"POST /api/v1/work/:ref/pr":         {"work", "pr"},
-	"POST /api/v1/work/:ref/finish":     {"work", "finish"},
-	"POST /api/v1/work/:ref/unclaim":    {"work", "unclaim"},
+	"GET /api/v1/leases":                 {"leases", "read_all"},
+	"POST /api/v1/leases":                {"leases", "create"},
+	"POST /api/v1/leases/:id/renew":      {"leases", "renew"},
+	"POST /api/v1/leases/:id/progress":   {"leases", "progress"},
+	"DELETE /api/v1/leases/:id":          {"leases", "delete"},
+	"POST /api/v1/leases/waiters":        {"leases", "waiters_create"},
+	"DELETE /api/v1/leases/waiters/:id":  {"leases", "waiters_delete"},
+	"GET /api/v1/work":                   {"work", "read_all"},
+	"GET /api/v1/work/:ref":              {"work", "read_all"},
+	"POST /api/v1/work":                  agentWorkCreate,
+	"POST /api/v1/work/:ref/claim":       {"work", "claim"},
+	"POST /api/v1/work/:ref/note":        {"work", "note"},
+	"POST /api/v1/work/:ref/pr":          {"work", "pr"},
+	"POST /api/v1/work/:ref/finish":      {"work", "finish"},
+	"POST /api/v1/work/:ref/unclaim":     {"work", "unclaim"},
+	"POST /api/v1/work/:ref/clear-lapse": {"work", "clear_lapse"},
 }
 
 func agentRouteKey(method, path string) string {

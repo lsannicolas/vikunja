@@ -30,3 +30,8 @@ export function getCollapsedBucketState(projectId: number) {
 		? state[projectId]
 		: {}
 }
+
+// Fork: whether the person ever folded or unfolded a column of this project, so a board may pick its own default.
+export function hasSavedCollapsedBucketState(projectId: number) {
+	return typeof getAllState()[projectId] !== 'undefined'
+}

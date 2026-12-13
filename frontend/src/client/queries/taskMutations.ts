@@ -397,7 +397,10 @@ export function moveTaskMutationOptions() {
 			view: number,
 			bucket: number,
 			task: Task,
+			// Fork: the caller shows the failure where the move was made (the Work board, docs/work.md).
+			quiet?: boolean,
 		}) => (await taskBucketUpdate({path: {project, view, bucket}, body: {task_id: task.id}})).data,
+		toastError: ({quiet}) => !quiet,
 		optimistic: {
 			queryKeys: ({project, view}) => [kanbanKeys.view(project, view)],
 			update: ({project, view, bucket, task}, client) => client.setQueriesData<BoardData>(

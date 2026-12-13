@@ -36,21 +36,6 @@
 		font-family: var(--mono);
 		font-weight: 500;
 	}
-
-	&.is-accent {
-		background: var(--accent-soft);
-		color: var(--accent);
-	}
-
-	&.is-ok {
-		background: color-mix(in srgb, var(--ok) 18%, var(--bg));
-		color: var(--ok);
-	}
-
-	&.is-warn {
-		background: color-mix(in srgb, var(--warn) 18%, var(--bg));
-		color: var(--warn);
-	}
 }
 
 .lease-meter {
@@ -59,20 +44,82 @@
 	background: var(--lens-soft);
 	overflow: hidden;
 
+	// Progress is routine: neutral, so the colour is left for what needs the owner.
 	i {
 		display: block;
 		block-size: 100%;
 		border-radius: 4px;
-		background: var(--accent);
+		background: var(--muted);
 	}
 }
 
+.lease-face__title .lease-face__open {
+	padding: 0;
+	border: 0;
+	background: none;
+	color: inherit;
+	font: inherit;
+	text-align: start;
+	cursor: pointer;
+
+	&:focus-visible {
+		outline: 2px solid var(--accent);
+		outline-offset: 2px;
+	}
+}
+
+// One claim line: the machine's mark, the thread's name, then when it next needs its holder.
 .lease-face__who {
 	display: flex;
+	flex-wrap: wrap;
 	align-items: center;
-	gap: 7px;
+	gap: 4px 7px;
+	margin: 0;
 	color: var(--muted);
 	font-size: var(--fs-label);
+}
+
+.lease-face__name {
+	flex: 1 1 auto;
+	min-inline-size: 0;
+	overflow-wrap: anywhere;
+}
+
+// It flows as one run of words, at the end of the line, or on its own line when the name leaves no room.
+.lease-face__when {
+	margin-inline-start: auto;
+	text-align: end;
+	font-variant-numeric: tabular-nums;
+}
+
+// A line of words with an icon in its flow: a lapse, a lease that ended.
+.lease-face__note {
+	margin: 0;
+	color: var(--muted);
+	font-size: var(--fs-label);
+	line-height: 1.4;
+	overflow-wrap: anywhere;
+}
+
+// An icon in a line of words keeps a space before the words.
+.lease-face__when > svg,
+.lease-face__note > svg,
+.lease-row dd > svg {
+	margin-inline-end: 4px;
+}
+
+// Late and lapsed claims are the one state on the board that needs the owner: warn, with an icon and words.
+.is-late,
+.lease-face__note.is-late,
+.lease-row.is-late dd {
+	color: var(--warn);
+}
+
+.lease-alert {
+	margin: 0;
+	color: var(--danger);
+	font-size: var(--fs-meta);
+	overflow-wrap: anywhere;
 }
 
 .lease-mark {
@@ -116,10 +163,31 @@
 		overflow-wrap: anywhere;
 	}
 
+	a:focus-visible {
+		outline: 2px solid var(--accent);
+		outline-offset: 2px;
+	}
+
+	// On a touch screen a row's link is a 44 px target; its padding reaches into the row's, so the row keeps its height.
+	@media (pointer: coarse) {
+		a {
+			display: inline-block;
+			padding-block: 12px;
+			margin-block: -12px;
+		}
+	}
+
 	.is-mono {
 		font-family: var(--mono);
 		font-size: var(--fs-meta);
 	}
+}
+
+.lease-holder {
+	display: flex;
+	align-items: center;
+	justify-content: flex-end;
+	gap: 7px;
 }
 
 .lease-row__tags {
@@ -142,20 +210,20 @@
 	font: 600 var(--fs-meta) / 1 var(--disp);
 	text-decoration: none;
 	cursor: pointer;
+	transition: transform var(--t-exit) var(--ease-press);
 
 	&:hover {
 		background: var(--lens);
 		color: var(--fg);
 	}
 
+	&:active:not(:disabled) {
+		transform: scale(.96);
+	}
+
 	&:focus-visible {
 		outline: 2px solid var(--accent);
 		outline-offset: 2px;
-	}
-
-	&:disabled {
-		opacity: .55;
-		cursor: default;
 	}
 
 	&.is-danger {
@@ -164,7 +232,33 @@
 		color: var(--danger);
 	}
 
+	// the view's one lit control, its main action
+	&.is-lit {
+		background: var(--lit);
+		color: var(--accent-ink);
+		box-shadow: var(--lit-shadow), var(--edge);
+	}
+
+	// While a request runs, the button that sent it keeps its colour and the focus (aria-busy, its words say what it is
+	// doing) and the others wait: their words in --muted, a colour mix that keeps 4.5:1, never opacity (house rule 4).
+	&:disabled {
+		background: var(--lens-soft);
+		box-shadow: none;
+		color: var(--muted);
+		cursor: default;
+	}
+
+	&[aria-busy='true'] {
+		cursor: progress;
+	}
+
+	// set apart from the rest of its row, at the far end
+	&.is-end {
+		margin-inline-start: auto;
+	}
+
 	&.is-disc {
+		flex: none; // a long title beside it must not squeeze the target
 		inline-size: var(--ctl);
 		padding: 0;
 		border-radius: 50%;
@@ -172,32 +266,20 @@
 
 	// a touch screen: a 44 px target, drawn thin
 	@media (pointer: coarse) {
-		border: 0 solid transparent;
-		border-block-width: var(--ctl-band);
+		border: 0 solid transparent !important;
+		border-block-width: var(--ctl-band) !important;
 		border-radius: var(--round);
-		background-clip: padding-box;
+		// a state's own background resets the clip (ui-kit DESIGN.md, Shape)
+		background-clip: padding-box !important;
 
 		&.is-disc {
-			border-width: var(--ctl-band);
+			border-width: var(--ctl-band) !important;
 		}
 	}
-}
-
-.lease-label {
-	margin: 0;
-	color: var(--faint);
-	font: 600 var(--fs-label) / 1.3 var(--sans);
-	overflow-wrap: anywhere;
 }
 
 .lease-actions {
 	display: flex;
 	flex-wrap: wrap;
 	gap: 8px;
-}
-
-.lease-note {
-	margin: 0;
-	color: var(--faint);
-	font-size: var(--fs-label);
 }

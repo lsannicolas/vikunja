@@ -226,7 +226,11 @@ html:root {
 	.kanban .bucket {
 		background: var(--soft);
 		border-radius: var(--r-lg);
-		margin-inline-end: 10px;
+
+		// A folded column keeps Vikunja's negative margin, so in the row it takes only its header's width.
+		&:not(.is-collapsed) {
+			margin-inline-end: 10px;
+		}
 
 		.bucket-header,
 		.bucket-footer,
@@ -250,6 +254,107 @@ html:root {
 		border-radius: var(--r);
 		box-shadow: var(--shadow-1);
 		color: var(--fg);
+	}
+
+	// Done needs nothing from the owner: its column's mark is neutral, and its cards carry no Done badge of their own.
+	.kanban .bucket-header .icon.has-text-success {
+		color: var(--faint) !important;
+	}
+
+	.kanban .bucket.is-done-bucket .kanban-card__done {
+		display: none;
+	}
+
+	// An empty column says what arrives there and from where (the Work board).
+	.kanban .bucket-empty {
+		padding: 4px 14px 14px;
+		color: var(--muted);
+		font-size: var(--fs-meta);
+		line-height: 1.4;
+	}
+
+	// Loading: the board's own shape, still (the glow is the one thing that loops). A failed load says so in the pane.
+	.kanban-skeleton {
+		margin: 0;
+		padding: 0;
+
+		.bucket {
+			gap: 8px;
+			padding: 0 8px 12px;
+		}
+
+		.bucket-header {
+			padding-inline: 8px;
+		}
+	}
+
+	.skeleton-line,
+	.skeleton-card {
+		display: block;
+		border-radius: var(--r-xs);
+		background: var(--lens-soft);
+	}
+
+	.skeleton-line {
+		inline-size: 40%;
+		block-size: 12px;
+	}
+
+	.skeleton-card {
+		block-size: 72px;
+		border-radius: var(--r);
+		background: var(--card-2);
+	}
+
+	.kanban-failed {
+		display: flex;
+		flex-direction: column;
+		align-items: flex-start;
+		gap: 12px;
+		align-self: flex-start;
+		max-inline-size: 420px;
+		padding: 20px;
+		border-radius: var(--r-lg);
+		background: var(--soft);
+		color: var(--fg);
+
+		p {
+			margin: 0;
+		}
+	}
+
+	// The Work board's five columns share the pane, so Ready, Doing and Review are all on screen; Done starts folded.
+	@media (min-width: 600px) {
+		.kanban.is-work-board > .kanban-bucket-container {
+			flex: 1 1 auto;
+			min-inline-size: 0;
+		}
+
+		.kanban.is-work-board .bucket:not(.is-collapsed) {
+			flex: 1 1 0;
+			inline-size: auto;
+			min-inline-size: 200px;
+			max-inline-size: 340px;
+		}
+
+		.kanban.is-work-board .bucket.is-collapsed {
+			flex: none;
+		}
+	}
+
+	// A column's menu on a touch screen: a 34 px disc in a 44 px target.
+	@media (pointer: coarse) {
+		.kanban .bucket-header .dropdown-trigger {
+			inline-size: var(--ctl);
+			block-size: var(--ctl);
+			padding: 0;
+			justify-content: center;
+			align-items: center;
+			border: var(--ctl-band) solid transparent !important;
+			border-radius: 50%;
+			background: var(--lens-soft);
+			background-clip: padding-box !important;
+		}
 	}
 
 	// Sheets and dropdowns float: dense glass.

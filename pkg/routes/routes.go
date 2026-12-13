@@ -529,6 +529,7 @@ func registerAgentRoutes(a *echo.Group) {
 	a.POST("/work/:ref/pr", apiv1.AddWorkPR)
 	a.POST("/work/:ref/finish", apiv1.FinishWork)
 	a.POST("/work/:ref/unclaim", apiv1.UnclaimWork)
+	a.POST("/work/:ref/clear-lapse", apiv1.ClearWorkLapse)
 }
 
 func registerAPIRoutes(a *echo.Group, noAuthRateLimit, refreshRateLimit echo.MiddlewareFunc) {

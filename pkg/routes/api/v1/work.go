@@ -238,3 +238,24 @@ func UnclaimWork(c *echo.Context) error {
 	}
 	return c.JSON(http.StatusOK, item)
 }
+
+// ClearWorkLapse is the owner's "seen" on a lapsed claim: the item stops showing the lapse.
+// @Summary Clear a work item's lapsed claim
+// @tags work
+// @Produce json
+// @Security JWTKeyAuth
+// @Param ref path string true "SL-12 (any case) or the task id"
+// @Success 200 {object} models.WorkItem
+// @Failure 409 {object} models.ErrWorkConflict "not_lapsed: the item's last claim did not lapse, or it was cleared"
+// @Router /work/{ref}/clear-lapse [post]
+func ClearWorkLapse(c *echo.Context) error {
+	u, err := user.GetCurrentUser(c)
+	if err != nil {
+		return err
+	}
+	item, err := models.ClearWorkItemLapse(c.Request().Context(), u, c.Param("ref"))
+	if err != nil {
+		return leaseFail(c, err)
+	}
+	return c.JSON(http.StatusOK, item)
+}
