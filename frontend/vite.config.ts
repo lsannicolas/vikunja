@@ -173,6 +173,8 @@ function getBuildConfig(env: Record<string, string>) {
 				manifest: {
 					name: 'Slate',
 					short_name: 'Slate',
+					// Without it vite-plugin-pwa copies package.json's, which is Vikunja's tagline.
+					description: 'Slate: work items, and the agents that take them',
 					theme_color: '#0a0d13',
 					icons: [
 						{
