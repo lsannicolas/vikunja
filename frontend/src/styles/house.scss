@@ -50,7 +50,7 @@
 	--success-text: var(--ok);
 	--danger-text: var(--danger);
 	--warning: var(--warn);
-	--switch-view-color: var(--accent);
+	--switch-view-color: var(--fg);
 	--switch-view-active-background: var(--lens);
 	--logo-text-color: var(--fg);
 	--shadow-xs: var(--shadow-1);
@@ -167,7 +167,8 @@ html:root {
 		}
 	}
 
-	// View switcher: one capsule, the chosen view in the lens.
+	// View switcher: one capsule, the chosen view in the lens with its words in the text colour, as the kit's .ui-seg
+	// (accent words on the lens over the capsule fall under 4.5:1).
 	.switch-view {
 		background: var(--lens-soft);
 		border-radius: var(--round);
@@ -192,7 +193,7 @@ html:root {
 
 			&.is-active {
 				background: var(--lens);
-				color: var(--accent);
+				color: var(--fg);
 				box-shadow: none;
 				font-weight: 600;
 			}
