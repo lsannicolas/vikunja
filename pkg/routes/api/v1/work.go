@@ -112,7 +112,7 @@ func CreateWork(c *echo.Context) error {
 // @Param ref path string true "SL-12 (any case) or the task id"
 // @Param claim body models.WorkClaimRequest true "holder, thread_url, ttl_minutes (default 240, at most 480), repos"
 // @Success 201 {object} models.WorkClaimed
-// @Failure 409 {object} models.ErrWorkConflict "claimed, not_ready or repos_held; nothing was taken"
+// @Failure 409 {object} models.ErrWorkConflict "claimed, not_ready, repos_held or doing_full; nothing was taken"
 // @Router /work/{ref}/claim [post]
 func ClaimWork(c *echo.Context) error {
 	u, err := user.GetCurrentUser(c)

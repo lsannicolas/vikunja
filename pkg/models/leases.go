@@ -758,6 +758,17 @@ func (b *leaseBoard) move(s *xorm.Session, owner *user.User, taskID int64, colum
 	return move.Update(s, owner)
 }
 
+// place moves a card to follow its lease. The owner's board never blocks a lease: when it refuses the move (the
+// column is at its task limit, or the project is archived) the card stays where it is. Both refusals come before the
+// move writes anything, so the transaction goes on.
+func (b *leaseBoard) place(s *xorm.Session, owner *user.User, taskID int64, column string) error {
+	err := b.move(s, owner, taskID, column)
+	if IsErrBucketLimitExceeded(err) || IsErrProjectIsArchived(err) {
+		return nil
+	}
+	return err
+}
+
 func (b *leaseBoard) createCard(s *xorm.Session, owner *user.User, title, description, bucket string, due time.Time) (int64, error) {
 	t := &Task{Title: title, Description: description, ProjectID: b.projectID, BucketID: b.buckets[bucket], DueDate: due}
 	if err := createTask(s, t, owner, false, true); err != nil {
@@ -820,7 +831,7 @@ func syncLeaseCard(s *xorm.Session, l *Lease) error {
 	if _, err := s.ID(l.TaskID).Cols("title", "description", "due_date", "percent_done").Update(card); err != nil {
 		return err
 	}
-	return board.move(s, owner, l.TaskID, bucket)
+	return board.place(s, owner, l.TaskID, bucket)
 }
 
 func repoTags(repos []string) string {

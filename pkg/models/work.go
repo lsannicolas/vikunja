@@ -109,7 +109,7 @@ type WorkClaimed struct {
 }
 
 // ErrWorkConflict refuses a claim, or a call that needs one (409). Reasons: claimed, not_ready, repos_held,
-// not_claimed.
+// doing_full, not_claimed.
 type ErrWorkConflict struct {
 	Reason    string          `json:"reason"`
 	Holder    string          `json:"holder,omitempty"`
@@ -213,7 +213,7 @@ func claimOf(s *xorm.Session, taskID int64) (*Lease, error) {
 
 // syncClaimedItem moves a claimed item's card with its claim: to Doing when claimed, to Review when the claim goes
 // to review, back to Ready when it ends (released or lapsed). It moves a card only out of the columns the claim puts
-// it in, so a card the owner moved by hand stays where they put it.
+// it in, so a card the owner moved by hand stays where they put it, and never against the owner's board (place).
 func syncClaimedItem(s *xorm.Session, l *Lease) error {
 	from, to := []string{workReady}, workDoing
 	switch l.State {
@@ -244,7 +244,7 @@ func syncClaimedItem(s *xorm.Session, l *Lease) error {
 	if err != nil || !slices.Contains(from, column) {
 		return err
 	}
-	return b.move(s, owner, t.ID, to)
+	return b.place(s, owner, t.ID, to)
 }
 
 // addWorkNote writes "<holder>: <note>" as a task comment (markdown, written as the owner) and onto the claim's
@@ -430,6 +430,14 @@ func ClaimWorkItem(ctx context.Context, a *user.User, ref string, r *WorkClaimRe
 			var taken *ErrLeaseConflict
 			if errors.As(err, &taken) {
 				return &ErrWorkConflict{Reason: "repos_held", Conflicts: taken.Conflicts}
+			}
+			return err
+		}
+		// The claim moves its card as a drag would, so the owner's board may refuse new work: a full Doing column, or
+		// an archived Work project (Vikunja's own error). The lease's own card sync never refuses (place).
+		if err := b.move(s, owner, t.ID, workDoing); err != nil {
+			if IsErrBucketLimitExceeded(err) {
+				return &ErrWorkConflict{Reason: "doing_full"}
 			}
 			return err
 		}

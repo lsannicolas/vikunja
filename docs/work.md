@@ -68,6 +68,9 @@ Claiming
 - Every work call, reads included, first lapses leases past their end, so a stale claim is gone before any check.
 - The checks run in this order: an item with a held claim is `claimed` (with its holder and end), an item outside
   Ready is `not_ready`, and any repo held by another lease is `repos_held` (with the conflicts).
+- A claim moves the card to Doing as a drag in the web UI would, so the owner's board can refuse new work. When Doing
+  is at the task limit the owner set on it, the claim is a fourth 409 reason, `doing_full`, after the three above,
+  and nothing is taken. In an archived Work project a claim gets Vikunja's own archived error (412).
 - The lease is titled `SL-12: <title>`. Its repos are the item's repos, then the extra `repos` of the body that the
   item does not have. A repo listed twice in the body, or an item label that is not a valid repo name, is a 400.
 - The item itself is held as the key `work:<task id>` in `lease_repos` (repo names cannot contain `:`), so the
@@ -91,6 +94,10 @@ Claimed items
   Ready to Doing, a claim in review from Ready or Doing to Review, and an ended claim (unclaim, release or lapse)
   from Doing or Review back to Ready. Every call on the claim, a renew too, applies this, so a card the owner
   dragged anywhere else stays there.
+- The board never blocks a claim's own changes. When it refuses one of those moves (the column is at its task limit,
+  or the Work project is archived), the card stays where it is and the renew, unclaim, release or lapse goes through.
+  `finish` moves the card as a drag does, so a full Review or Done column, or an archived Work project, refuses it
+  with Vikunja's 412; the claim stays as it was and can still be renewed or unclaimed.
 - The lease routes work on a claim's lease too: `DELETE /leases/{lease_id}` ends it like unclaim, and with
   `state: "review"` puts it in review.
 

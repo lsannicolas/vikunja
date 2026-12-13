@@ -275,3 +275,28 @@ func TestLeaseBoardIsReused(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, int64(1), n)
 }
+
+// A task limit the owner puts on a lease board column never blocks a lease: the card stays where it is.
+func TestLeaseBoardLimit(t *testing.T) {
+	db.LoadAndAssertFixtures(t)
+	finished, err := acquire(t, "finished", "alpha")
+	require.NoError(t, err)
+	require.NoError(t, ReleaseLease(t.Context(), leaseUser, finished.ID, ""))
+	sleepy, err := acquire(t, "sleepy", "beta")
+	require.NoError(t, err)
+
+	s := db.NewSession()
+	owner, err := user.GetUserByID(s, leaseUser.ID)
+	require.NoError(t, err)
+	board, err := getLeaseBoard(s, owner)
+	require.NoError(t, err)
+	_, err = s.ID(board.buckets[leaseBucketDone]).Cols("limit").Update(&Bucket{Limit: 1})
+	require.NoError(t, err)
+	require.NoError(t, s.Commit())
+	s.Close()
+	expireLease(t, sleepy.ID)
+
+	_, err = acquire(t, "unrelated", "gamma")
+	require.NoError(t, err, "the lapse must not fail the call")
+	assert.Equal(t, leaseBucketLeased, cardBucket(t, sleepy.TaskID))
+}

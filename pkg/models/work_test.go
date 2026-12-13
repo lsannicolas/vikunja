@@ -26,6 +26,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"xorm.io/xorm"
 )
 
 func newWorkItem(t *testing.T, title string, ready bool, repos ...string) *WorkItem {
@@ -52,6 +53,27 @@ func getItem(t *testing.T, ref string) *WorkItem {
 	item, err := GetWorkItem(t.Context(), leaseUser, ref)
 	require.NoError(t, err)
 	return item
+}
+
+// onWorkBoard changes the Work board the way the owner would in the web UI.
+func onWorkBoard(t *testing.T, change func(s *xorm.Session, owner *user.User, b *leaseBoard) error) {
+	t.Helper()
+	s := db.NewSession()
+	defer s.Close()
+	owner, err := user.GetUserByID(s, leaseUser.ID)
+	require.NoError(t, err)
+	b, err := getWorkBoard(s, owner)
+	require.NoError(t, err)
+	require.NoError(t, change(s, owner, b))
+	require.NoError(t, s.Commit())
+}
+
+func limitColumn(t *testing.T, column string, limit int64) {
+	t.Helper()
+	onWorkBoard(t, func(s *xorm.Session, _ *user.User, b *leaseBoard) error {
+		_, err := s.ID(b.buckets[column]).Cols("limit").Update(&Bucket{Limit: limit})
+		return err
+	})
 }
 
 func TestWorkCreateAndFind(t *testing.T) {
@@ -276,14 +298,9 @@ func TestWorkClaimLapse(t *testing.T) {
 		moved := newWorkItem(t, "Owner takes it back", true)
 		_, l, err := claimItem(t, moved.Ref, "agent")
 		require.NoError(t, err)
-		s := db.NewSession()
-		owner, err := user.GetUserByID(s, leaseUser.ID)
-		require.NoError(t, err)
-		b, err := getWorkBoard(s, owner)
-		require.NoError(t, err)
-		require.NoError(t, b.move(s, owner, moved.ID, workInbox))
-		require.NoError(t, s.Commit())
-		s.Close()
+		onWorkBoard(t, func(s *xorm.Session, owner *user.User, b *leaseBoard) error {
+			return b.move(s, owner, moved.ID, workInbox)
+		})
 		expireLease(t, l.ID)
 		after := getItem(t, moved.Ref)
 		assert.Nil(t, after.Claim)
@@ -388,5 +405,85 @@ func TestWorkUnclaim(t *testing.T) {
 		after := getItem(t, item.Ref)
 		assert.Equal(t, "ready", after.Bucket)
 		assert.Nil(t, after.Claim)
+	})
+}
+
+// The owner's board rules (an archived Work project, a column at its task limit) may refuse new work, never the end
+// of a claim: a lapse, an unclaim or a release leaves the card where it is, and no other call fails.
+func TestWorkBoardRules(t *testing.T) {
+	ended := func(t *testing.T, items ...*WorkItem) {
+		t.Helper()
+		for _, item := range items {
+			after := getItem(t, item.Ref)
+			assert.Nil(t, after.Claim, item.Ref)
+			assert.Equal(t, "doing", after.Bucket, "%s: the card stays where it is", item.Ref)
+		}
+	}
+
+	t.Run("an archived Work project", func(t *testing.T) {
+		db.LoadAndAssertFixtures(t)
+		lapsing := newWorkItem(t, "lapses", true, "alpha")
+		unclaimed := newWorkItem(t, "unclaimed", true, "beta")
+		waiting := newWorkItem(t, "still in Ready", true)
+		_, l, err := claimItem(t, lapsing.Ref, "sleepy")
+		require.NoError(t, err)
+		_, _, err = claimItem(t, unclaimed.Ref, "agent")
+		require.NoError(t, err)
+		onWorkBoard(t, func(s *xorm.Session, _ *user.User, b *leaseBoard) error {
+			_, err := s.ID(b.projectID).Cols("is_archived").Update(&Project{IsArchived: true})
+			return err
+		})
+		expireLease(t, l.ID)
+
+		_, err = acquire(t, "unrelated", "gamma")
+		require.NoError(t, err, "the lapse must not fail the call")
+		_, err = FinishWorkItem(t.Context(), leaseUser, unclaimed.Ref, "review", "")
+		assert.True(t, IsErrProjectIsArchived(err), "finish moves the card as a drag does: %v", err)
+		assert.NotNil(t, getItem(t, unclaimed.Ref).Claim, "a refused finish keeps the claim")
+		_, err = UnclaimWorkItem(t.Context(), leaseUser, unclaimed.Ref, "")
+		require.NoError(t, err)
+		ended(t, lapsing, unclaimed)
+		_, _, err = claimItem(t, waiting.Ref, "agent")
+		assert.True(t, IsErrProjectIsArchived(err), "an archived board takes no new claim: %v", err)
+	})
+
+	t.Run("Ready at its limit", func(t *testing.T) {
+		db.LoadAndAssertFixtures(t)
+		lapsing := newWorkItem(t, "lapses", true, "alpha")
+		unclaimed := newWorkItem(t, "unclaimed", true, "beta")
+		released := newWorkItem(t, "released through the lease API", true)
+		claims := map[int64]*Lease{}
+		for _, item := range []*WorkItem{lapsing, unclaimed, released} {
+			_, l, err := claimItem(t, item.Ref, "agent")
+			require.NoError(t, err)
+			claims[item.ID] = l
+		}
+		newWorkItem(t, "next in line", true)
+		limitColumn(t, workReady, 1)
+		expireLease(t, claims[lapsing.ID].ID)
+
+		_, err := acquire(t, "unrelated", "gamma")
+		require.NoError(t, err, "the lapse must not fail the call")
+		_, err = UnclaimWorkItem(t.Context(), leaseUser, unclaimed.Ref, "")
+		require.NoError(t, err)
+		require.NoError(t, ReleaseLease(t.Context(), leaseUser, claims[released.ID].ID, ""), "DELETE /leases/{id}")
+		ended(t, lapsing, unclaimed, released)
+	})
+
+	t.Run("Doing at its limit refuses a claim", func(t *testing.T) {
+		db.LoadAndAssertFixtures(t)
+		first := newWorkItem(t, "first", true, "alpha")
+		second := newWorkItem(t, "second", true, "beta")
+		_, _, err := claimItem(t, first.Ref, "agent-1")
+		require.NoError(t, err)
+		limitColumn(t, workDoing, 1)
+
+		_, _, err = claimItem(t, second.Ref, "agent-2")
+		assert.Equal(t, "doing_full", workRefusal(t, err).Reason)
+		after := getItem(t, second.Ref)
+		assert.Equal(t, "ready", after.Bucket, "nothing was taken")
+		assert.Nil(t, after.Claim)
+		_, err = acquire(t, "check", "beta")
+		require.NoError(t, err, "its repo is still free")
 	})
 }
