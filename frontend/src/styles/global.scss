@@ -103,5 +103,7 @@
 	}
 }
 
-// Fork: the house look (ui-kit). Last, so it overrides the tokens above.
+// Fork: the house look (ui-kit). ui-base is the kit's base.css. It comes after Vikunja's tokens, so the kit's --border,
+// --danger and --info win, and house comes last, so it overrides everything above.
+@import "ui-base";
 @import "house";

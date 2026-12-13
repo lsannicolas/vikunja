@@ -36,6 +36,15 @@ export const useColorScheme = createSharedComposable(() => {
 		const el = window?.document.querySelector('html')
 		el?.classList.toggle(CLASS_DARK, v)
 		el?.classList.toggle(CLASS_LIGHT, !v)
+		// Fork: ui-kit's base.css takes the scheme from data-ui-scheme, and the browser bar follows the page, not
+		// the system, when the setting overrides it (index.html names one theme-color per system scheme).
+		el?.setAttribute('data-ui-scheme', v ? 'dark' : 'light')
+		const bg = el ? getComputedStyle(el).getPropertyValue('--bg').trim() : ''
+		if (bg) {
+			document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]').forEach(meta => {
+				meta.content = bg
+			})
+		}
 	}
 
 	watch(isDark, onChanged, { flush: 'post' })
