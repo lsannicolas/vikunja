@@ -99,12 +99,14 @@ export async function refreshBoards(qc: import('@tanstack/vue-query').QueryClien
 	])
 }
 
+// Release and Extend report a failure where they were pressed (role="alert"), not in a toast.
 export function useReleaseLeaseMutation() {
 	return useMutation(contextMutationOptions({
 		mutationFn: async ({id}: {id: number}) => {
 			await client.delete({url: `/leases/${id}`, query: {state: 'released'}})
 		},
 		onSettled: (_input, qc) => refreshBoards(qc),
+		toastError: () => false,
 	}))
 }
 
@@ -114,5 +116,6 @@ export function useExtendLeaseMutation() {
 			await client.post({url: `/leases/${id}/renew`, body: {ttl_minutes: ttlMinutes}, headers: {'Content-Type': 'application/json'}})
 		},
 		onSettled: (_input, qc) => refreshBoards(qc),
+		toastError: () => false,
 	}))
 }

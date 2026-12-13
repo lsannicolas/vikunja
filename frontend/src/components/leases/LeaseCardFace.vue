@@ -1,7 +1,13 @@
 <template>
 	<div class="lease-face">
 		<h3 class="lease-face__title">
-			{{ item.title }}
+			<!-- The click reaches the card, which opens the lease sheet; a button so the keyboard can open it too. -->
+			<button
+				type="button"
+				class="lease-face__open"
+			>
+				{{ item.title }}
+			</button>
 		</h3>
 
 		<div class="lease-face__meta">
@@ -18,13 +24,12 @@
 
 		<template v-if="!isWaiter(item)">
 			<div
-				v-if="item.sweep || prs"
+				v-if="item.sweep || (prs && item.state !== 'released')"
 				class="lease-face__meta"
 			>
 				<span
 					v-if="item.sweep"
 					class="lease-tag"
-					:class="{'is-accent': held}"
 				>sweep/{{ item.sweep }}</span>
 				<span v-if="prs && item.state !== 'released'">{{ prs }}</span>
 			</div>
@@ -39,37 +44,58 @@
 			>
 				<i :style="{inlineSize: `${Math.min(100, 100 * item.prs_done / item.prs_total)}%`}" />
 			</div>
-			<div
+			<p
 				v-if="item.state === 'review'"
 				class="lease-face__meta"
 			>
-				stack merged · watching deploy
-			</div>
-			<div
-				v-if="item.state === 'released' || item.state === 'lapsed'"
-				class="lease-face__meta"
-			>
-				<span
-					class="lease-tag"
-					:class="{'is-ok': item.state === 'released'}"
-				>{{ item.state }}</span>
-			</div>
+				Stack merged, watching the deploy
+			</p>
 		</template>
-		<div
+		<p
 			v-else-if="behind.length"
 			class="lease-face__meta"
 		>
-			<span class="lease-tag is-warn">behind: {{ behind[0].sweep ? `sweep/${behind[0].sweep}` : behind[0].title }}</span>
-		</div>
+			Waits on {{ behind[0].sweep ? `sweep/${behind[0].sweep}` : behind[0].title }}
+		</p>
 
-		<div class="lease-face__who">
+		<p
+			v-if="held || isWaiter(item)"
+			class="lease-face__who"
+		>
 			<span
-				v-if="held || isWaiter(item)"
 				class="lease-mark"
 				aria-hidden="true"
-			>{{ holderMark(item.holder) }}</span>
-			<span>{{ whoLine }}</span>
-		</div>
+			>{{ who.mark }}</span>
+			<span class="lease-face__name"><span class="is-sr-only">{{ who.machine }}, </span>{{ who.name }}</span>
+			<span
+				v-if="time"
+				class="lease-face__when"
+				:class="{'is-late': time.late}"
+			>
+				<Icon
+					v-if="time.late"
+					icon="exclamation-circle"
+				/>
+				{{ time.words }}&nbsp;<time :datetime="time.at">{{ clock(time.at) }}</time>
+			</span>
+			<span
+				v-else
+				class="lease-face__when"
+			>parked {{ duration(item.created_at, now) }}</span>
+		</p>
+		<p
+			v-else-if="!isWaiter(item) && item.state === 'lapsed'"
+			class="lease-face__note is-late"
+		>
+			<Icon icon="exclamation-circle" />
+			Lapsed {{ item.ended_at ? when(item.ended_at, now) : '' }}: the agent stopped renewing after {{ heldFor }}
+		</p>
+		<p
+			v-else-if="!isWaiter(item)"
+			class="lease-face__note"
+		>
+			Released after {{ heldFor }}
+		</p>
 	</div>
 </template>
 
@@ -78,7 +104,7 @@ import {computed} from 'vue'
 
 import type {Lease, LeaseBoard, LeaseWaiter} from '@/client/queries/leases'
 import {useGlobalNow} from '@/composables/useGlobalNow'
-import {blockers, clock, duration, holderMark, isWaiter, prsText} from './leaseText'
+import {blockers, claimTime, clock, duration, holderParts, isWaiter, prsText, when} from './leaseText'
 
 const props = defineProps<{
 	item: Lease | LeaseWaiter
@@ -93,15 +119,11 @@ const moreRepos = computed(() => props.item.repos.length - MAX_REPOS)
 const held = computed(() => !isWaiter(props.item) && (props.item.state === 'active' || props.item.state === 'review'))
 const prs = computed(() => isWaiter(props.item) ? '' : prsText(props.item))
 const behind = computed(() => isWaiter(props.item) ? blockers(props.item, props.board) : [])
-
-const whoLine = computed(() => {
-	const it = props.item
-	if (isWaiter(it)) return `${it.holder} · parked ${duration(it.created_at, now.value)}`
-	if (it.state === 'review') return `${it.holder} · held until ${clock(it.expires_at)} or released`
-	if (it.state === 'active') return `${it.holder} · ends ${clock(it.expires_at)}`
-	const held = duration(it.created_at, it.ended_at ? new Date(it.ended_at) : now.value)
-	return it.state === 'lapsed' ? `agent stopped · freed after ${held}` : `held ${held}${prs.value ? ` · ${prs.value}` : ''}`
-})
+const who = computed(() => holderParts(props.item.holder))
+const time = computed(() => !isWaiter(props.item) && held.value ? claimTime(props.item, now.value) : undefined)
+const heldFor = computed(() => isWaiter(props.item)
+	? ''
+	: duration(props.item.created_at, props.item.ended_at ? new Date(props.item.ended_at) : now.value))
 </script>
 
 <style lang="scss" scoped src="./lease.scss" />

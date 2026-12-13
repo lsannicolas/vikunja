@@ -33,6 +33,7 @@
 			v-else-if="onWorkBoard"
 			:task="task"
 			:claim="claim"
+			:lapse="lapse"
 		/>
 		<div
 			v-else
@@ -142,6 +143,7 @@
 			v-if="lease && leaseSheetOpen"
 			:item="lease"
 			:board="leaseBoard"
+			:return-to="card"
 			@close="leaseSheetOpen = false"
 		/>
 	</div>
@@ -164,7 +166,7 @@ import LeaseCardFace from '@/components/leases/LeaseCardFace.vue'
 import LeaseSheet from '@/components/leases/LeaseSheet.vue'
 import {LEASE_BOARD_TITLE, useLeaseForTask} from '@/client/queries/leases'
 import WorkCardFace from '@/components/work/WorkCardFace.vue'
-import {WORK_IDENTIFIER, useClaimForTask} from '@/client/queries/work'
+import {WORK_IDENTIFIER, useWorkClaim} from '@/client/queries/work'
 
 import {getHexColor, getTaskIdentifier} from '@/helpers/task'
 import type {Task as ITask} from '@/client/generated'
@@ -217,7 +219,7 @@ const onLeaseBoard = computed(() => projectList.projects[props.task.project_id]?
 const {item: lease, board: leaseBoard} = useLeaseForTask(() => props.task.id, onLeaseBoard)
 const leaseSheetOpen = ref(false)
 const onWorkBoard = computed(() => projectList.projects[props.task.project_id]?.identifier === WORK_IDENTIFIER)
-const claim = useClaimForTask(() => props.task.id, onWorkBoard)
+const {claim, lapse} = useWorkClaim(() => props.task.id, onWorkBoard)
 
 const {now} = useGlobalNow()
 const isOverdue = computed(() => (

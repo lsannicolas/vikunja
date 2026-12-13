@@ -17,10 +17,12 @@
 package webtests
 
 import (
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"code.vikunja.io/api/pkg/db"
 	"code.vikunja.io/api/pkg/models"
@@ -159,4 +161,62 @@ func TestWorkTokenPermission(t *testing.T) {
 	}
 	res = do(http.MethodGet, "/api/v1/leases", "", leasesOnly)
 	assert.Equal(t, http.StatusOK, res.Code, "the lease group still works on its own")
+}
+
+// The owner's side in the web UI (a session on /api/v2): moving a claimed card out of Doing is a 409 that names the
+// holder in its details, and a lapsed claim shows on the item until the owner clears it.
+func TestWorkOwnerMoveAndClearLapse(t *testing.T) {
+	e, err := setupTestEnv()
+	require.NoError(t, err)
+	owner := humaTokenFor(t, &testuser1)
+	agent := newAgentToken(t, "agents", models.APIPermissions{
+		"leases": {"read_all", "create", "renew", "progress", "delete"},
+		"work":   workPermissions,
+	})
+	assert.Contains(t, models.GetAPITokenRoutes()["work"], "clear_lapse")
+
+	res := humaRequest(t, e, http.MethodPost, "/api/v2/work", `{"title":"Fleet block","repos":["home-server-host"],"ready":true}`, owner, "")
+	require.Equal(t, http.StatusCreated, res.Code, res.Body.String())
+	res = humaRequest(t, e, http.MethodPost, "/api/v1/work/SL-1/claim", `{"holder":"T3 thread"}`, agent, "")
+	require.Equal(t, http.StatusCreated, res.Code, res.Body.String())
+
+	s := db.NewSession()
+	project := &models.Project{}
+	_, err = s.Where("identifier = ? AND owner_id = ?", "SL", testuser1.ID).Get(project)
+	require.NoError(t, err)
+	view := &models.ProjectView{}
+	_, err = s.Where("project_id = ? AND view_kind = ?", project.ID, models.ProjectViewKindKanban).Get(view)
+	require.NoError(t, err)
+	ready := &models.Bucket{}
+	_, err = s.Where("project_view_id = ? AND title = ?", view.ID, "Ready").Get(ready)
+	require.NoError(t, err)
+	move := fmt.Sprintf("/api/v2/projects/%d/views/%d/buckets/%d/tasks", project.ID, view.ID, ready.ID)
+
+	item := &models.Task{}
+	_, err = s.Where("project_id = ? AND `index` = ?", project.ID, 1).Get(item)
+	require.NoError(t, err)
+	res = humaRequest(t, e, http.MethodPut, move, fmt.Sprintf(`{"task_id":%d}`, item.ID), owner, "")
+	assert.Equal(t, http.StatusConflict, res.Code, res.Body.String())
+	assert.Contains(t, res.Body.String(), `"code":90001`)
+	assert.Contains(t, res.Body.String(), `"reason":"claimed","holder":"T3 thread"`)
+
+	require.NoError(t, s.Close())
+	w := db.NewSession()
+	_, err = w.Where("work_item = ?", item.ID).Cols("expires_at").Update(&models.Lease{ExpiresAt: time.Now().Add(-time.Minute)})
+	require.NoError(t, err)
+	require.NoError(t, w.Commit())
+	require.NoError(t, w.Close())
+	res = humaRequest(t, e, http.MethodGet, "/api/v2/work/SL-1", "", owner, "")
+	require.Equal(t, http.StatusOK, res.Code, res.Body.String())
+	assert.Contains(t, res.Body.String(), `"bucket":"ready"`)
+	assert.Contains(t, res.Body.String(), `"lapsed":{"holder":"T3 thread"`)
+
+	res = humaRequest(t, e, http.MethodPost, "/api/v1/work/SL-1/clear-lapse", ``, agent, "")
+	assert.Equal(t, http.StatusUnauthorized, res.Code, "clear_lapse is the owner's: the agents' token lacks it")
+	res = humaRequest(t, e, http.MethodPost, "/api/v2/work/SL-1/clear-lapse", ``, owner, "")
+	require.Equal(t, http.StatusOK, res.Code, res.Body.String())
+	assert.NotContains(t, res.Body.String(), `"lapsed"`)
+	res = humaRequest(t, e, http.MethodPost, "/api/v2/work/SL-1/clear-lapse", ``, owner, "")
+	assert.Equal(t, http.StatusConflict, res.Code)
+	assert.Contains(t, res.Body.String(), `"reason":"not_lapsed"`)
 }

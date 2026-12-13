@@ -51,8 +51,11 @@ Token permissions (group `leases`): `read_all`, `create`, `renew`, `progress`, `
   Review and Done; Done is the view's done bucket. Each lease and waiter has a card, written in the same transaction.
   Deleting a card by hand is harmless: the next call makes a new one. Dragging a card does not change its lease, and
   a task limit the owner puts on a column never blocks a lease: a card the column will not take stays where it is.
-- The web UI draws lease cards with `components/leases/LeaseCardFace.vue`; a click opens `LeaseSheet.vue`, where the
-  owner can extend or release (the force-release override).
+- The web UI draws lease cards with `components/leases/LeaseCardFace.vue`; a click, a tap on a touch screen or Enter
+  on its title opens `LeaseSheet.vue`, where the owner can extend or release (the force-release override). Release asks first, in place,
+  with Keep focused. A held lease's line says when it renews or ends, and turns to the warn colour with "renewal late"
+  in its last renewal window; a lapsed lease is the warn colour too, a released one plain. The sheet's layers, inert
+  page and focus return are docs/work.md's (Web UI, `FloatSheet.vue`).
 - A lease with `work_item` set is a claim on a Work item (docs/work.md): its card is the item on the Work board, so
   it has none here; renew, progress and DELETE work on it as on any lease.
 

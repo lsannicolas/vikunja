@@ -20,9 +20,45 @@
 		<template #default>
 			<div class="kanban-view">
 				<div
-					:class="{ 'is-loading': showInitialLoading, 'is-dragging': drag || dragBucket }"
+					:class="{ 'is-dragging': drag || dragBucket, 'is-work-board': onWorkBoard }"
 					class="kanban kanban-bucket-container loader-container"
 				>
+					<!-- Fork: the board says in its pane, in its own shape, that it is loading or did not load. -->
+					<div
+						v-if="loadFailed"
+						class="kanban-failed"
+						role="alert"
+					>
+						<p>{{ $t('project.kanban.loadFailed') }}</p>
+						<XButton
+							:shadow="false"
+							@click="board.refetch()"
+						>
+							{{ $t('project.kanban.retry') }}
+						</XButton>
+					</div>
+					<ul
+						v-else-if="showInitialLoading"
+						class="kanban-bucket-container kanban-skeleton"
+						aria-busy="true"
+						:aria-label="$t('misc.loading')"
+					>
+						<li
+							v-for="n in (onWorkBoard ? 5 : 3)"
+							:key="n"
+							class="bucket"
+							:class="{'is-collapsed': onWorkBoard && n === 5}"
+						>
+							<div class="bucket-header">
+								<span class="skeleton-line" />
+							</div>
+							<span
+								v-for="c in (onWorkBoard && n === 5 ? 0 : 3 - (n % 2))"
+								:key="c"
+								class="skeleton-card"
+							/>
+						</li>
+					</ul>
 					<BucketDraggable
 						v-bind="DRAG_OPTIONS"
 						:model-value="buckets"
@@ -38,7 +74,7 @@
 						<template #item="{element: bucket, index: bucketIndex }">
 							<li
 								class="bucket"
-								:class="{'is-collapsed': isCollapsed(bucket)}"
+								:class="{'is-collapsed': isCollapsed(bucket), 'is-done-bucket': bucket.id !== 0 && view?.done_bucket_id === bucket.id}"
 								:data-bucket-id="bucket.id"
 							>
 								<div
@@ -66,7 +102,7 @@
 										{{ bucket.title }}
 									</h2>
 									<span
-										v-if="bucket.limit > 0 || alwaysShowBucketTaskCount"
+										v-if="bucket.limit > 0 || alwaysShowBucketTaskCount || onWorkBoard"
 										v-tooltip="isBucketFull(bucket) ? $t('project.kanban.bucketLimitReached') : ''"
 										:class="{'is-max': isBucketFull(bucket)}"
 										class="limit"
@@ -166,7 +202,7 @@
 									:delay="isTouchDevice ? 300 : 1000"
 									:model-value="bucket.tasks"
 									:group="{name: 'tasks', put: shouldAcceptDrop(bucket) && !dragBucket}"
-									:disabled="!canWrite"
+									:disabled="!canWrite || workOnePane"
 									:data-bucket-index="bucketIndex"
 									tag="ul"
 									:item-key="(task: TaskResponse) => `bucket${bucket.id}-task${task.id}`"
@@ -177,7 +213,13 @@
 								>
 									<template #footer>
 										<li
-											v-if="canCreateTasks"
+											v-if="workEmptyText(bucket)"
+											class="bucket-empty"
+										>
+											{{ workEmptyText(bucket) }}
+										</li>
+										<li
+											v-if="canCreateTasks && workCanAdd(bucket)"
 											class="bucket-footer"
 										>
 											<div
@@ -233,9 +275,11 @@
 											<span
 												v-if="canWrite && isTouchDevice"
 												class="handle"
-												@click="openTask(task)"
-												@touchstart.passive="onHandleTouchStart"
-												@touchmove.passive="onHandleTouchMove"
+												@click="openTask"
+												@touchstart.passive="(e: TouchEvent) => { onHandleTouchStart(e); pressStart(e, task, bucket.id) }"
+												@touchmove.passive="(e: TouchEvent) => { onHandleTouchMove(e); pressMove(e) }"
+												@touchend="pressEnd"
+												@touchcancel="pressEnd"
 											/>
 											<KanbanCard
 												class="kanban-card"
@@ -251,7 +295,7 @@
 					</BucketDraggable>
 
 					<div
-						v-if="canWrite && !initialLoading && buckets.length > 0"
+						v-if="canWrite && !initialLoading && buckets.length > 0 && !onWorkBoard"
 						class="bucket new-bucket"
 					>
 						<input
@@ -296,6 +340,14 @@
 						</p>
 					</template>
 				</Modal>
+				<WorkMoveSheet
+					v-if="moveSheet"
+					:task="moveSheet.task"
+					:current="moveSheet.current"
+					:claim="moveSheet.claim"
+					:return-to="moveSheet.card"
+					@close="moveSheet = null"
+				/>
 			</div>
 		</template>
 	</ProjectWrapper>
@@ -314,7 +366,6 @@ import {
 } from '@/client/queries/kanbanMutations'
 import {computed, nextTick, ref, watch, toRef} from 'vue'
 import {useQuery, useQueryClient} from '@tanstack/vue-query'
-import {useRouter} from 'vue-router'
 import {useRouteQuery} from '@vueuse/router'
 import {useI18n} from 'vue-i18n'
 import {draggableFor} from '@/components/base/Draggable'
@@ -332,6 +383,8 @@ import FilterPopup from '@/components/project/partials/FilterPopup.vue'
 import KanbanCard from '@/components/tasks/partials/KanbanCard.vue'
 import Dropdown from '@/components/misc/Dropdown.vue'
 import DropdownItem from '@/components/misc/DropdownItem.vue'
+import WorkMoveSheet from '@/components/work/WorkMoveSheet.vue'
+import {useWorkKanban} from '@/components/work/useWorkKanban'
 
 import {
 	type CollapsedBuckets,
@@ -473,15 +526,11 @@ if (typeof window !== 'undefined') {
 }
 const taskDragHandle = computed(() => isTouchDevice.value ? '.handle' : undefined)
 
-const router = useRouter()
 const touchStartY = ref(0)
 
-function openTask(task: TaskResponse) {
-	router.push({
-		name: 'task.detail',
-		params: {id: task.id},
-		state: {backdropView: router.currentRoute.value.fullPath},
-	})
+// Fork: a tap on the touch handle goes to the card, so a lease card opens its lease sheet (docs/leases.md).
+function openTask(e: MouseEvent) {
+	((e.currentTarget as HTMLElement).nextElementSibling as HTMLElement | null)?.click()
 }
 
 function onHandleTouchStart(e: TouchEvent) {
@@ -501,7 +550,19 @@ function onHandleTouchMove(e: TouchEvent) {
 }
 
 const boardParams = computed(() => ({...params.value, filter_timezone: authStore.settings.timezone}))
-const board = useKanban(projectId, () => props.viewId, boardParams)
+// Fork: the Work board (docs/work.md).
+const {
+	onWorkBoard, workOnePane, workCanAdd, workEmptyText, guardDrop, moveRefused, clearCards,
+	moveSheet, pressStart, pressMove, pressEnd,
+} = useWorkKanban({
+	identifier: () => project.value?.identifier,
+	projectId,
+	viewId: () => props.viewId,
+	doneBucketId: () => view.value?.done_bucket_id,
+	collapsedBuckets,
+})
+const board = useKanban(projectId, () => props.viewId, boardParams, () => onWorkBoard.value ? 30_000 : false)
+const loadFailed = computed(() => board.isError.value && !board.data.value)
 const queryClient = useQueryClient()
 const buckets = board.buckets
 const createBucketMutation = useCreateBucketMutation()
@@ -596,7 +657,14 @@ async function updateTaskPosition(e: SortableEvent & {originalEvent?: MouseEvent
 		const before = bucket.tasks[index - 1]
 		const after = bucket.tasks[index + 1]
 		if (bucket.id !== sourceBucket.value) {
-			const result = await moveMutation.mutateAsync({project, view, bucket: bucket.id, task})
+			// Fork: a claimed Work card leaves Doing and Review only through Release's question, asked on the card, and a
+			// refused move says why on the card (docs/work.md).
+			if (guardDrop(task, bucket)) return
+			const result = await moveMutation.mutateAsync({project, view, bucket: bucket.id, task, quiet: onWorkBoard.value})
+				.catch(error => {
+					moveRefused(task, bucket, error)
+					throw error
+				})
 			if (result.bucket_id !== undefined && result.bucket_id !== bucket.id) return
 		}
 		await positionMutation.mutateAsync({
@@ -814,6 +882,7 @@ function dragstart(bucket: BucketResponse) {
 }
 
 function handleTaskDragStart(e: SortableEvent) {
+	clearCards()
 	const taskId = Number(e.item.dataset.taskId)
 	const bucketIndex = Number(e.from.dataset.bucketIndex)
 	const bucket = buckets.value[bucketIndex]

@@ -20,6 +20,7 @@ import (
 	"strconv"
 	"sync"
 	"testing"
+	"time"
 
 	"code.vikunja.io/api/pkg/db"
 	"code.vikunja.io/api/pkg/user"
@@ -306,6 +307,116 @@ func TestWorkClaimLapse(t *testing.T) {
 		assert.Nil(t, after.Claim)
 		assert.Equal(t, "inbox", after.Bucket)
 	})
+}
+
+// A lapse sends the item back to Ready; the item says so (when, who, how many PRs) until it is claimed again or the
+// owner clears it.
+func TestWorkLapseShows(t *testing.T) {
+	db.LoadAndAssertFixtures(t)
+	ctx := t.Context()
+	item := newWorkItem(t, "Lease column polish", true, "vikunja")
+	_, l, err := ClaimWorkItem(ctx, leaseUser, item.Ref, &WorkClaimRequest{Holder: "T3 · Board polish", ThreadURL: "https://example.com/t/4"})
+	require.NoError(t, err)
+	for _, n := range []string{"3", "4"} {
+		_, err := AddWorkItemPR(ctx, leaseUser, item.Ref, "https://github.com/lsannicolas/vikunja/pull/"+n)
+		require.NoError(t, err)
+	}
+	_, err = ReportLeaseProgress(ctx, leaseUser, l.ID, &LeaseProgress{Note: "1 merged", PrsDone: new(int64(1)), PrsTotal: new(int64(2))})
+	require.NoError(t, err)
+	expireLease(t, l.ID)
+
+	lapsed := getItem(t, item.Ref)
+	assert.Equal(t, "ready", lapsed.Bucket)
+	assert.Nil(t, lapsed.Claim)
+	require.NotNil(t, lapsed.Lapsed)
+	assert.Equal(t, "T3 · Board polish", lapsed.Lapsed.Holder)
+	assert.Equal(t, "https://example.com/t/4", lapsed.Lapsed.ThreadURL)
+	assert.Equal(t, l.ID, lapsed.Lapsed.LeaseID)
+	assert.Equal(t, int64(1), lapsed.Lapsed.PrsDone)
+	assert.Equal(t, int64(2), lapsed.Lapsed.PrsTotal)
+	assert.WithinDuration(t, time.Now(), lapsed.Lapsed.LapsedAt, time.Minute)
+	ready, err := ListWorkItems(ctx, leaseUser, "ready")
+	require.NoError(t, err)
+	require.Len(t, ready, 1)
+	assert.NotNil(t, ready[0].Lapsed, "the list shows it too")
+
+	cleared, err := ClearWorkItemLapse(ctx, leaseUser, item.Ref)
+	require.NoError(t, err)
+	assert.Nil(t, cleared.Lapsed)
+	assert.Equal(t, "ready", cleared.Bucket)
+	_, err = ClearWorkItemLapse(ctx, leaseUser, item.Ref)
+	assert.Equal(t, "not_lapsed", workRefusal(t, err).Reason)
+	done, err := ListLeases(ctx, leaseUser, "done")
+	require.NoError(t, err)
+	require.Len(t, done.Leases, 1)
+	kinds := []string{}
+	for _, e := range done.Leases[0].Events {
+		kinds = append(kinds, e.Kind)
+	}
+	assert.Equal(t, []string{"acquired", "pr", "pr", "progress", "lapsed", "cleared"}, kinds, "the timeline keeps the lapse")
+
+	t.Run("a new claim ends the lapse", func(t *testing.T) {
+		ctx := t.Context()
+		_, second, err := claimItem(t, item.Ref, "sleepy")
+		require.NoError(t, err)
+		expireLease(t, second.ID)
+		require.NotNil(t, getItem(t, item.Ref).Lapsed, "a second lapse shows again")
+		claimed, _, err := claimItem(t, item.Ref, "awake")
+		require.NoError(t, err)
+		assert.Nil(t, claimed.Lapsed)
+		released, err := UnclaimWorkItem(ctx, leaseUser, item.Ref, "")
+		require.NoError(t, err)
+		assert.Nil(t, released.Lapsed, "a release is not a lapse")
+		_, err = ClearWorkItemLapse(ctx, leaseUser, item.Ref)
+		assert.Equal(t, "not_lapsed", workRefusal(t, err).Reason)
+	})
+	t.Run("an item never claimed has nothing to clear", func(t *testing.T) {
+		fresh := newWorkItem(t, "Fresh", true)
+		assert.Nil(t, fresh.Lapsed)
+		_, err := ClearWorkItemLapse(t.Context(), leaseUser, fresh.Ref)
+		assert.Equal(t, "not_lapsed", workRefusal(t, err).Reason)
+	})
+}
+
+// The owner's card move (Vikunja's task bucket route) may not take a claimed item out of Doing and Review: it is a
+// 409 that names the holder, and the board stays as it was.
+func TestWorkClaimedCardMove(t *testing.T) {
+	db.LoadAndAssertFixtures(t)
+	item := newWorkItem(t, "Fleet block", true, "home-server-host")
+	_, l, err := claimItem(t, item.Ref, "T3 · Fleet block sweep")
+	require.NoError(t, err)
+	free := newWorkItem(t, "Free", true)
+
+	moveBy := func(taskID int64, column string) error {
+		var refusal error
+		onWorkBoard(t, func(s *xorm.Session, owner *user.User, b *leaseBoard) error {
+			move := &TaskBucket{TaskID: taskID, BucketID: b.buckets[column], ProjectViewID: b.viewID, ProjectID: b.projectID}
+			can, err := move.CanUpdate(s, owner)
+			if err != nil {
+				refusal = err
+				return nil //nolint:nilerr // the refusal is what the test checks; the board stays unchanged
+			}
+			require.True(t, can)
+			return move.Update(s, owner)
+		})
+		return refusal
+	}
+
+	for _, column := range []string{workReady, workInbox, workDone} {
+		err := moveBy(item.ID, column)
+		refused := workRefusal(t, err)
+		assert.Equal(t, "claimed", refused.Reason, column)
+		assert.Equal(t, "T3 · Fleet block sweep", refused.Holder)
+		assert.Equal(t, 409, refused.HTTPError().HTTPCode)
+		assert.Equal(t, ErrCodeWorkItemClaimed, refused.HTTPError().Code)
+	}
+	assert.Equal(t, "doing", getItem(t, item.Ref).Bucket)
+	require.NoError(t, moveBy(item.ID, workReview), "Doing and Review are the claim's columns")
+	require.NoError(t, moveBy(item.ID, workDoing))
+	require.NoError(t, moveBy(free.ID, workInbox), "an unclaimed item moves freely")
+
+	expireLease(t, l.ID)
+	require.NoError(t, moveBy(item.ID, workInbox), "a claim past its end holds nothing")
 }
 
 func TestWorkNotesPRsAndFinish(t *testing.T) {

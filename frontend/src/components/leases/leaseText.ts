@@ -11,9 +11,24 @@ export function holderMark(holder: string): string {
 	return first.length <= 2 ? first.toUpperCase() : first.charAt(0).toUpperCase()
 }
 
+// A holder names its machine, then its thread: "T3 · Fleet block sweep" is machine T3 (mark T3), thread "Fleet block
+// sweep"; "Mac · Claude Code" is Mac (mark M). A holder without the dot is its own thread name.
+export function holderParts(holder: string): {machine: string, mark: string, name: string} {
+	const [machine = '', ...rest] = holder.split('·').map(s => s.trim())
+	if (!rest.length) return {machine: holder.trim().split(/\s+/)[0] ?? '', mark: holderMark(holder), name: holder.trim()}
+	return {machine, mark: holderMark(machine), name: rest.join(' · ')}
+}
+
 export function clock(iso: string | undefined): string {
 	if (!iso) return ''
 	return new Date(iso).toLocaleTimeString([], {hour: '2-digit', minute: '2-digit', hourCycle: 'h23'})
+}
+
+// "14:02" today, "12 Dec 14:02" on another day.
+export function when(iso: string, now: Date): string {
+	const d = new Date(iso)
+	if (d.toDateString() === now.toDateString()) return clock(iso)
+	return `${d.toLocaleDateString([], {day: 'numeric', month: 'short'})} ${clock(iso)}`
 }
 
 export function duration(fromIso: string, to: Date): string {
@@ -39,8 +54,52 @@ export function oneHourMore(l: Lease): number {
 }
 
 export function prsText(l: Lease): string {
-	if (l.prs_total > 0) return `${l.prs_done} of ${l.prs_total} PRs`
-	return l.prs_done > 0 ? `${l.prs_done} PRs` : ''
+	if (l.prs_total > 0) return `${l.prs_done} of ${l.prs_total} PRs merged`
+	return l.prs_done > 0 ? `${l.prs_done} PRs merged` : ''
+}
+
+const MINUTE = 60_000
+// Agents renew a held lease about once an hour (docs/leases.md); the card says when the next renew is due.
+export const RENEW_EVERY_MINUTES = 60
+
+export type ClaimTime = {
+	late: boolean
+	// the words before the time: "renews 15:41", "ends 18:41", "renewal late, ends 18:41"
+	words: 'renews' | 'ends' | 'renewal late, ends'
+	at: string
+}
+
+// claimTime says when a held lease next needs its holder. It is late in its last renewal window: the last hour before
+// its end, or the last quarter of a shorter term, where a renew that has not come means the lease is about to lapse.
+export function claimTime(l: Lease, now: Date): ClaimTime {
+	const last = Date.parse(l.events.filter(e => e.kind === 'renewed').at(-1)?.created_at ?? l.created_at)
+	const end = Date.parse(l.expires_at)
+	const lateFrom = end - Math.min(60 * MINUTE, (end - last) / 4)
+	if (now.getTime() >= lateFrom) return {late: true, words: 'renewal late, ends', at: l.expires_at}
+	const renews = last + RENEW_EVERY_MINUTES * MINUTE
+	if (now.getTime() < renews && renews < lateFrom) return {late: false, words: 'renews', at: new Date(renews).toISOString()}
+	return {late: false, words: 'ends', at: l.expires_at}
+}
+
+// A claim that lapsed with work outstanding: "Claim lapsed 14:02, T3, 2 PRs open".
+export function lapseText(lapse: {holder: string, lapsed_at: string, prs_done: number, prs_total: number}, now: Date): string {
+	const open = Math.max(0, lapse.prs_total - lapse.prs_done)
+	const prs = open ? `, ${open} ${open === 1 ? 'PR' : 'PRs'} open` : ''
+	return `Claim lapsed ${when(lapse.lapsed_at, now)}, ${holderParts(lapse.holder).machine}${prs}`
+}
+
+// What a failed Extend or Release leaves true, read from the board as it is after the failure.
+export function afterFailure(verb: 'Extend' | 'Release', l: Lease | undefined, e: unknown, now: Date): string {
+	if (l?.ended_at && (l.state === 'lapsed' || l.state === 'released')) {
+		return `The lease ${l.state === 'lapsed' ? 'lapsed' : 'was released'} at ${when(l.ended_at, now)}. Nothing was ${verb === 'Extend' ? 'extended' : 'released'}.`
+	}
+	const detail = e instanceof Error ? e.message : String(e)
+	return `${verb} did not go through: ${detail}.${l ? ` The lease still ends ${clock(l.expires_at)}.` : ''}`
+}
+
+// The question Release asks in place: back to Ready, or released and then moved where the owner sent it.
+export function releaseQuestion(ref: string, to?: string): string {
+	return to && to !== 'Ready' ? `Release ${ref} and move it to ${to}?` : `Release ${ref} to Ready?`
 }
 
 // The held leases a parked request waits behind: those holding any of its repos.
@@ -60,6 +119,7 @@ const EVENT_TEXT: Record<string, string> = {
 	review: 'Stack merged, watching the deploy',
 	released: 'Released',
 	lapsed: 'Lapsed: not renewed in time',
+	cleared: 'Lapse cleared by the owner',
 }
 
 export function eventText(kind: string, note: string, l: Lease): string {

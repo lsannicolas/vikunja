@@ -73,7 +73,12 @@ func (b *TaskBucket) CanUpdate(s *xorm.Session, a web.Auth) (bool, error) {
 		return false, err
 	}
 
-	return taskFitsView(s, a, view, b.TaskID)
+	can, err = taskFitsView(s, a, view, b.TaskID)
+	if err != nil || !can {
+		return false, err
+	}
+	// Fork: a claimed work item's card stays in Doing and Review until its claim is released (docs/work.md).
+	return true, checkClaimedCardMove(s, b.TaskID, b.BucketID)
 }
 
 func (b *TaskBucket) upsert(s *xorm.Session) (err error) {
