@@ -9,6 +9,7 @@
 				{{ item.title }}
 			</h3>
 			<button
+				ref="closeButton"
 				class="lease-btn is-disc"
 				type="button"
 				aria-label="Close"
@@ -150,7 +151,8 @@
 				<button
 					class="lease-btn"
 					type="button"
-					:disabled="busy !== ''"
+					:disabled="busy !== '' && busy !== 'extend'"
+					:aria-disabled="busy === 'extend' || undefined"
 					:aria-busy="busy === 'extend' || undefined"
 					@click="extend"
 				>
@@ -217,11 +219,13 @@ const busy = ref<'' | 'extend' | 'release'>('')
 const asking = ref(false)
 const failure = ref('')
 const releaseButton = useTemplateRef<HTMLButtonElement>('releaseButton')
+const closeButton = useTemplateRef<HTMLButtonElement>('closeButton')
 
+// Keep (or Esc), or a Release that failed, gives focus back to Release, or to Close once the lease has ended.
 async function keep() {
 	asking.value = false
 	await nextTick()
-	releaseButton.value?.focus()
+	;(releaseButton.value ?? closeButton.value)?.focus()
 }
 
 // The board has been read again by the time a mutation fails, so the lease here is what is true now.
@@ -229,23 +233,24 @@ function failed(verb: 'Extend' | 'Release', e: unknown) {
 	failure.value = afterFailure(verb, lease.value, e, now.value)
 }
 
+// One request at a time: the busy button keeps the focus, and a second press does nothing.
 async function release() {
-	if (!lease.value) return
+	if (!lease.value || busy.value) return
 	busy.value = 'release'
 	failure.value = ''
 	try {
-		await releaseLease.mutateAsync({id: lease.value.id})
+		await releaseLease.mutateAsync({id: lease.value.id, taskId: lease.value.work_item || undefined})
 		emit('close')
 	} catch (e) {
-		asking.value = false
 		failed('Release', e)
+		keep()
 	} finally {
 		busy.value = ''
 	}
 }
 
 async function extend() {
-	if (!lease.value) return
+	if (!lease.value || busy.value) return
 	busy.value = 'extend'
 	failure.value = ''
 	try {

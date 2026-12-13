@@ -163,8 +163,8 @@ func TestWorkTokenPermission(t *testing.T) {
 	assert.Equal(t, http.StatusOK, res.Code, "the lease group still works on its own")
 }
 
-// The owner's side in the web UI (a session on /api/v2): moving a claimed card out of Doing is a 409 that names the
-// holder in its details, and a lapsed claim shows on the item until the owner clears it.
+// The owner's side in the web UI (a session on /api/v2): moving a claimed card out of Doing, or marking it done, is a
+// 409 that names the holder in its details, and a lapsed claim shows on the item until the owner clears it.
 func TestWorkOwnerMoveAndClearLapse(t *testing.T) {
 	e, err := setupTestEnv()
 	require.NoError(t, err)
@@ -199,8 +199,15 @@ func TestWorkOwnerMoveAndClearLapse(t *testing.T) {
 	assert.Equal(t, http.StatusConflict, res.Code, res.Body.String())
 	assert.Contains(t, res.Body.String(), `"code":90001`)
 	assert.Contains(t, res.Body.String(), `"reason":"claimed","holder":"T3 thread"`)
-
 	require.NoError(t, s.Close())
+	// Marking it done (the item page's Mark task done!, Ctrl or Cmd and a click on its card) moves it to Done: refused too.
+	res = humaRequest(t, e, http.MethodPatch, fmt.Sprintf("/api/v2/tasks/%d", item.ID), `[{"op":"add","path":"/done","value":true}]`, owner, "application/json-patch+json")
+	assert.Equal(t, http.StatusConflict, res.Code, res.Body.String())
+	assert.Contains(t, res.Body.String(), `"code":90001`)
+	res = humaRequest(t, e, http.MethodGet, "/api/v2/work/SL-1", "", owner, "")
+	assert.Contains(t, res.Body.String(), `"bucket":"doing"`)
+	assert.Contains(t, res.Body.String(), `"claim":{"holder":"T3 thread"`)
+
 	w := db.NewSession()
 	_, err = w.Where("work_item = ?", item.ID).Cols("expires_at").Update(&models.Lease{ExpiresAt: time.Now().Add(-time.Minute)})
 	require.NoError(t, err)

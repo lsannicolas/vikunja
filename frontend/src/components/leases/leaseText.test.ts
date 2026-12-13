@@ -1,7 +1,7 @@
 import {describe, expect, it} from 'vitest'
 
 import type {Lease} from '@/client/queries/leases'
-import {claimTime, clock, holderParts, lapseText, releaseQuestion} from './leaseText'
+import {claimTime, clock, holderParts, holderWords, lapseText, releaseQuestion} from './leaseText'
 
 const MIN = 60_000
 const T0 = Date.parse('2026-12-13T12:00:00Z')
@@ -71,6 +71,16 @@ describe('the holder', () => {
 
 	it('keeps a holder without a dot whole', () => {
 		expect(holderParts('T3 thread')).toEqual({machine: 'T3', mark: 'T3', name: 'T3 thread'})
+	})
+
+	it('joins further parts with commas, never the dot', () => {
+		expect(holderParts('T3 · Fleet · sweep 2')).toEqual({machine: 'T3', mark: 'T3', name: 'Fleet, sweep 2'})
+	})
+
+	it('reads as words in a sentence, the way the server says it', () => {
+		expect(holderWords('T3 · Fleet block sweep')).toBe('T3 (Fleet block sweep)')
+		expect(holderWords('T3 · Fleet · sweep 2')).toBe('T3 (Fleet, sweep 2)')
+		expect(holderWords('T3 thread')).toBe('T3 thread')
 	})
 })
 

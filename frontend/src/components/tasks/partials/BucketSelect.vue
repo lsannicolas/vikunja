@@ -5,6 +5,7 @@
 			<Dropdown>
 				<template #trigger="{toggleOpen, open}">
 					<BaseButton
+						ref="trigger"
 						class="bucket-name"
 						:aria-expanded="open"
 						:aria-label="$t('task.detail.bucketSelectLabel', {bucket: currentBucketTitle})"
@@ -44,7 +45,7 @@
 import {bucketsQuery} from '@/client/queries/kanban'
 import {useMoveTaskMutation} from '@/client/queries/taskMutations'
 import {useQuery} from '@tanstack/vue-query'
-import {computed} from 'vue'
+import {computed, useTemplateRef} from 'vue'
 import {useI18n} from 'vue-i18n'
 
 import type {Task as ITask} from '@/client/generated'
@@ -65,6 +66,8 @@ import {success} from '@/message'
 const props = defineProps<{
 	task: ITask
 	canWrite: boolean
+	// Fork: true when the Work item's claim panel asked Release's question instead (docs/work.md).
+	releaseFirst?: (to: string, from?: Element | null) => boolean
 }>()
 
 
@@ -73,6 +76,7 @@ const {t} = useI18n({useScope: 'global'})
 const projectList = useProjects()
 const moveMutation = useMoveTaskMutation()
 const baseStore = useBaseStore()
+const trigger = useTemplateRef<InstanceType<typeof BaseButton>>('trigger')
 
 const project = computed(() => projectList.projects[props.task.project_id ?? 0])
 
@@ -119,12 +123,21 @@ async function changeBucket(bucket: IBucket) {
 		return
 	}
 
-	await moveMutation.mutateAsync({
-		project: props.task.project_id!,
-		view: kanbanView.value.id!,
-		bucket: bucket.id!,
-		task: props.task,
-	})
+	if (props.releaseFirst?.(bucket.title ?? '', trigger.value?.$el)) {
+		return
+	}
+
+	try {
+		await moveMutation.mutateAsync({
+			project: props.task.project_id!,
+			view: kanbanView.value.id!,
+			bucket: bucket.id!,
+			task: props.task,
+		})
+	} catch {
+		// the mutation has said why, once
+		return
+	}
 
 	success({message: t('task.detail.bucketChangedSuccess')})
 }

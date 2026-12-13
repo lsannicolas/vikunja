@@ -24,14 +24,14 @@ function claim(age: number, ttl: number): Lease {
 
 const LAPSE: WorkLapse = {holder: 'T3 · Board polish', thread_url: '', lease_id: 8, lapsed_at: at(-5), prs_done: 0, prs_total: 2}
 
-function face({claim, lapse, done = false}: {claim?: Lease, lapse?: WorkLapse, done?: boolean}) {
+function face({claim, lapse, done = false, priority = 0}: {claim?: Lease, lapse?: WorkLapse, done?: boolean, priority?: number}) {
 	setActivePinia(createPinia())
-	const task = {id: 12, project_id: 2, title: 'Fleet block', identifier: 'SL-12', index: 12, labels: [], priority: 0, done}
+	const task = {id: 12, project_id: 2, title: 'Fleet block', identifier: 'SL-12', index: 12, labels: [], priority, done}
 	return mount(WorkCardFace, {
 		props: {task: task as unknown as TaskResponse, claim, lapse},
 		global: {
 			plugins: [[VueQueryPlugin, {queryClient: new QueryClient()}]],
-			stubs: {Icon: true, PriorityLabel: true, RouterLink: {template: '<a><slot /></a>'}},
+			stubs: {Icon: true, RouterLink: {template: '<a><slot /></a>'}},
 		},
 	})
 }
@@ -61,5 +61,19 @@ describe('the claim line on a Work card', () => {
 
 	it('shows no lapse on finished work', () => {
 		expect(face({lapse: LAPSE, done: true}).find('.lease-face__note').exists()).toBe(false)
+	})
+})
+
+describe('the priority on a Work card', () => {
+	it('is words in the line\'s own colour, never a coloured label', () => {
+		for (const [priority, words] of [[1, 'Low priority'], [3, 'High priority'], [4, 'Urgent'], [5, 'Do now']] as const) {
+			const meta = face({priority}).find('.lease-face__meta')
+			expect(meta.findAll('span').map(s => s.text())).toEqual(['SL-12', words])
+			expect(meta.html()).not.toMatch(/priority-label|danger|warn|is-late|style=/)
+		}
+	})
+
+	it('says nothing when the item has none', () => {
+		expect(face({}).find('.lease-face__meta').text()).toBe('SL-12')
 	})
 })

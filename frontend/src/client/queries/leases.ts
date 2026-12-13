@@ -6,6 +6,7 @@ import {computed, type MaybeRefOrGetter, toValue} from 'vue'
 import {client} from '@/client/generated/client.gen'
 import {contextMutationOptions} from './contextMutation'
 import {kanbanKeys} from './kanban'
+import {taskKeys} from './tasks'
 
 export const LEASE_BOARD_TITLE = 'Agent leases'
 
@@ -91,21 +92,23 @@ export function useLeaseForTask(taskId: MaybeRefOrGetter<number>, enabled: Maybe
 	return {item, board}
 }
 
-export async function refreshBoards(qc: import('@tanstack/vue-query').QueryClient) {
+// taskId is a Work item whose page may be open: a release moves its card, which the page shows too.
+export async function refreshBoards(qc: import('@tanstack/vue-query').QueryClient, taskId?: number) {
 	await Promise.all([
 		qc.invalidateQueries({queryKey: leaseKeys.all}),
 		// The server moved the card; the lease board is small, so reloading it is cheap.
 		qc.invalidateQueries({queryKey: kanbanKeys.all}),
+		taskId && qc.invalidateQueries({queryKey: [...taskKeys.details, taskId]}),
 	])
 }
 
 // Release and Extend report a failure where they were pressed (role="alert"), not in a toast.
 export function useReleaseLeaseMutation() {
 	return useMutation(contextMutationOptions({
-		mutationFn: async ({id}: {id: number}) => {
+		mutationFn: async ({id}: {id: number, taskId?: number}) => {
 			await client.delete({url: `/leases/${id}`, query: {state: 'released'}})
 		},
-		onSettled: (_input, qc) => refreshBoards(qc),
+		onSettled: ({taskId}, qc) => refreshBoards(qc, taskId),
 		toastError: () => false,
 	}))
 }

@@ -334,7 +334,7 @@ func TestWorkLapseShows(t *testing.T) {
 	assert.Equal(t, l.ID, lapsed.Lapsed.LeaseID)
 	assert.Equal(t, int64(1), lapsed.Lapsed.PrsDone)
 	assert.Equal(t, int64(2), lapsed.Lapsed.PrsTotal)
-	assert.WithinDuration(t, time.Now(), lapsed.Lapsed.LapsedAt, time.Minute)
+	assert.WithinDuration(t, time.Now().Add(-time.Minute), lapsed.Lapsed.LapsedAt, 5*time.Second, "when the claim ran out")
 	ready, err := ListWorkItems(ctx, leaseUser, "ready")
 	require.NoError(t, err)
 	require.Len(t, ready, 1)
@@ -378,6 +378,33 @@ func TestWorkLapseShows(t *testing.T) {
 	})
 }
 
+// A lapse found hours late (nothing called the API overnight) still lapsed when the claim ran out: the item, the
+// lease and the lease's timeline all say the claim's end, not the time of the call that noticed it.
+func TestWorkLapseKeepsItsTime(t *testing.T) {
+	db.LoadAndAssertFixtures(t)
+	item := newWorkItem(t, "Overnight", true)
+	_, l, err := claimItem(t, item.Ref, "T3 · Night shift")
+	require.NoError(t, err)
+	ranOut := time.Now().Add(-3 * time.Hour).UTC().Truncate(time.Second)
+	s := db.NewSession()
+	_, err = s.ID(l.ID).Cols("expires_at").Update(&Lease{ExpiresAt: ranOut})
+	require.NoError(t, err)
+	require.NoError(t, s.Commit())
+	require.NoError(t, s.Close())
+
+	lapsed := getItem(t, item.Ref) // the first call since the claim ran out notices the lapse
+	require.NotNil(t, lapsed.Lapsed)
+	assert.WithinDuration(t, ranOut, lapsed.Lapsed.LapsedAt, 0)
+	done, err := ListLeases(t.Context(), leaseUser, "done")
+	require.NoError(t, err)
+	require.Len(t, done.Leases, 1)
+	require.NotNil(t, done.Leases[0].EndedAt)
+	assert.WithinDuration(t, ranOut, *done.Leases[0].EndedAt, 0)
+	last := done.Leases[0].Events[len(done.Leases[0].Events)-1]
+	assert.Equal(t, LeaseStateLapsed, last.Kind)
+	assert.WithinDuration(t, ranOut, last.Created, 0)
+}
+
 // The owner's card move (Vikunja's task bucket route) may not take a claimed item out of Doing and Review: it is a
 // 409 that names the holder, and the board stays as it was.
 func TestWorkClaimedCardMove(t *testing.T) {
@@ -417,6 +444,44 @@ func TestWorkClaimedCardMove(t *testing.T) {
 
 	expireLease(t, l.ID)
 	require.NoError(t, moveBy(item.ID, workInbox), "a claim past its end holds nothing")
+}
+
+// Vikunja's task update moves a card too: done sends it to Done, a project move off the board. On a claimed item both
+// are the same 409 as a drag, and nothing changes; its other fields stay the owner's to edit.
+func TestWorkClaimedTaskUpdate(t *testing.T) {
+	db.LoadAndAssertFixtures(t)
+	item := newWorkItem(t, "Fleet block", true)
+	_, l, err := claimItem(t, item.Ref, "T3 · Fleet block sweep")
+	require.NoError(t, err)
+
+	update := func(change *Task, fields ...string) error {
+		var refusal error
+		onWorkBoard(t, func(s *xorm.Session, owner *user.User, _ *leaseBoard) error {
+			change.ID = item.ID
+			if err := change.updateSingleTask(s, owner, fields); err != nil {
+				refusal = err
+			}
+			return nil
+		})
+		return refusal
+	}
+
+	refused := workRefusal(t, update(&Task{Done: true}, "done"))
+	assert.Equal(t, "claimed", refused.Reason)
+	assert.Equal(t, "T3 · Fleet block sweep", refused.Holder)
+	assert.Equal(t, "The work item is claimed by T3 (Fleet block sweep): release the claim before moving it out of Doing or Review.",
+		refused.HTTPError().Message, "the message names the holder without its middle dot")
+	assert.Equal(t, "claimed", workRefusal(t, update(&Task{ProjectID: 1}, "project_id")).Reason)
+	after := getItem(t, item.Ref)
+	assert.Equal(t, "doing", after.Bucket)
+	assert.NotNil(t, after.Claim)
+
+	require.NoError(t, update(&Task{Title: "Fleet block, renamed"}, "title"), "a claimed item's title is the owner's")
+	assert.Equal(t, "Fleet block, renamed", getItem(t, item.Ref).Title)
+
+	expireLease(t, l.ID)
+	require.NoError(t, update(&Task{Done: true}, "done"), "a claim past its end holds nothing")
+	assert.Equal(t, "done", getItem(t, item.Ref).Bucket)
 }
 
 func TestWorkNotesPRsAndFinish(t *testing.T) {

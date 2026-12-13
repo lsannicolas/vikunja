@@ -1,9 +1,10 @@
 <template>
 	<Teleport to="body">
 		<!-- Fork: the house sheet (ui-kit DESIGN.md, Screens). Its veil and the sheet lie over the bars (the kit's layers:
-		tab bar 20, veil 30, sheet 31; Vikunja's top bar is 30 and earlier in the page), the page behind is inert while it is
-		open, and focus goes back to where it came from. -->
+		tab bar 20, veil 30, sheet 31; Vikunja's top bar is 30 and earlier in the page), everything else on the page is
+		inert while it is open, and focus goes back to where it came from. -->
 		<div
+			ref="veil"
 			class="float-veil ui-fade"
 			@click="emit('close')"
 		/>
@@ -14,7 +15,6 @@
 			aria-modal="true"
 			:aria-label="label"
 			tabindex="-1"
-			@keydown.esc="emit('close')"
 		>
 			<slot />
 		</aside>
@@ -23,29 +23,48 @@
 
 <script setup lang="ts">
 import {onBeforeUnmount, onMounted, useTemplateRef} from 'vue'
+import {useEventListener} from '@vueuse/core'
+
+import {cardBeside, focusCard} from './leaseText'
 
 const props = defineProps<{
 	label: string
-	// Where focus goes on close when the sheet was opened by something that cannot hold it (a click on a card).
+	// The card the sheet belongs to (an element with its data-task-id).
 	returnTo?: HTMLElement | null
 }>()
 
 const emit = defineEmits<{close: []}>()
 
+const veil = useTemplateRef<HTMLElement>('veil')
 const sheet = useTemplateRef<HTMLElement>('sheet')
 let opener: HTMLElement | null = null
+let beside: number | undefined
+let madeInert: Element[] = []
+
+// Esc closes the sheet wherever focus is, even after a busy button let it go. A question inside it takes Esc first.
+useEventListener(document, 'keydown', (e: KeyboardEvent) => {
+	if (e.key === 'Escape' && !e.defaultPrevented) emit('close')
+})
 
 onMounted(() => {
 	const active = document.activeElement
 	opener = active instanceof HTMLElement && active !== document.body ? active : null
-	document.getElementById('app')?.setAttribute('inert', '')
+	beside = cardBeside(Number(props.returnTo?.dataset.taskId))
+	// The page and what Vikunja puts beside it in the body (the bottom banners, z 5000) take no tap or focus while the
+	// sheet is open. Toasts stay live, so a screen reader still hears them.
+	madeInert = [...document.body.children].filter(el => el !== veil.value && el !== sheet.value
+		&& !el.classList.contains('global-notification') && !el.hasAttribute('inert'))
+	madeInert.forEach(el => el.setAttribute('inert', ''))
 	sheet.value?.focus()
 })
 
+// A sheet that belongs to a card gives focus back to the card, found anew in case it changed column; any other sheet
+// to what opened it.
 onBeforeUnmount(() => {
-	document.getElementById('app')?.removeAttribute('inert')
-	const target = opener?.isConnected ? opener : props.returnTo?.querySelector<HTMLElement>('a[href], button')
-	target?.focus()
+	madeInert.forEach(el => el.removeAttribute('inert'))
+	const taskId = Number(props.returnTo?.dataset.taskId)
+	if (taskId) focusCard(taskId, beside)
+	else if (opener?.isConnected) opener.focus()
 })
 </script>
 
@@ -85,5 +104,13 @@ onBeforeUnmount(() => {
 		inline-size: auto;
 		max-block-size: calc(100dvh - 48px);
 	}
+}
+</style>
+
+<style lang="scss">
+// Vikunja's bottom banners (the add-to-home-screen prompt, z 5000) would lie over the sheet's foot on a phone, so they
+// wait until it closes.
+body:has(> .float-sheet) .bottom-banners {
+	visibility: hidden;
 }
 </style>

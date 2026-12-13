@@ -1,11 +1,11 @@
 // Fork (lsannicolas/vikunja): what the kanban view does differently on the Work board (docs/work.md, Web UI). The
 // view calls these few hooks; everything else about the Work board stays Vikunja's own.
-import {useQuery} from '@tanstack/vue-query'
+import {useQuery, useQueryClient} from '@tanstack/vue-query'
 import {useMediaQuery} from '@vueuse/core'
 import {computed, onBeforeUnmount, ref, toValue, watch, type MaybeRefOrGetter, type Ref} from 'vue'
 
 import type {BucketResponse} from '@/client/queries/kanban'
-import {leaseBoardQuery, type Lease} from '@/client/queries/leases'
+import {leaseBoardQuery, refreshBoards, type Lease} from '@/client/queries/leases'
 import type {TaskResponse} from '@/client/queries/tasks'
 import {CLAIM_COLUMNS, WORK_ADD_COLUMNS, WORK_EMPTY, WORK_IDENTIFIER, heldClaim, moveFailure} from '@/client/queries/work'
 import {type CollapsedBuckets, hasSavedCollapsedBucketState} from '@/helpers/saveCollapsedBucketState'
@@ -28,6 +28,7 @@ export function useWorkKanban(opts: {
 	const workOnePane = computed(() => onWorkBoard.value && narrow.value)
 	const {data: leaseBoard} = useQuery(leaseBoardQuery(onWorkBoard))
 	const cards = useWorkBoardState()
+	const qc = useQueryClient()
 	onBeforeUnmount(cards.clear)
 
 	// Done holds finished work; it starts folded so Ready, Doing and Review fit beside Inbox. The view reads the saved
@@ -54,9 +55,12 @@ export function useWorkKanban(opts: {
 		return true
 	}
 
-	// A refused move (an agent claimed the card while it was dragged, a full column) says why on the card.
+	// A refused move (an agent claimed the card while it was dragged, a full column) says why on the card, and the board
+	// is read again, so the card shows the claim that held it.
 	function moveRefused(task: TaskResponse, to: BucketResponse, e: unknown) {
-		if (onWorkBoard.value) cards.say(task.id, moveFailure(getTaskIdentifier(task), to.title, e, false))
+		if (!onWorkBoard.value) return
+		cards.say(task.id, moveFailure(getTaskIdentifier(task), to.title, e, false))
+		refreshBoards(qc)
 	}
 
 	const moveSheet = ref<{task: TaskResponse, current: number, claim: Lease | undefined, card: HTMLElement | null} | null>(null)

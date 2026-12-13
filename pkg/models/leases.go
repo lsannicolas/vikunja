@@ -319,7 +319,8 @@ func leaseTxOnce(s *xorm.Session, a *user.User, fn func(s *xorm.Session, owner *
 	return fn(s, owner)
 }
 
-// lapseLeases ends every held lease whose time has run out.
+// lapseLeases ends every held lease whose time has run out. It ends at its expires_at, when it lapsed, not when this
+// call noticed: lapses are found only inside lease and work calls, which may come hours later.
 func lapseLeases(s *xorm.Session, now time.Time) error {
 	held := []*Lease{}
 	if err := s.In("state", LeaseStateActive, LeaseStateReview).Find(&held); err != nil {
@@ -329,23 +330,25 @@ func lapseLeases(s *xorm.Session, now time.Time) error {
 		if l.ExpiresAt.After(now) {
 			continue
 		}
-		if err := endLease(s, l, LeaseStateLapsed, now); err != nil {
+		if err := endLease(s, l, LeaseStateLapsed, l.ExpiresAt); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func endLease(s *xorm.Session, l *Lease, state string, now time.Time) error {
+// endLease ends a held lease at the given time; its timeline's last line carries the same time.
+func endLease(s *xorm.Session, l *Lease, state string, at time.Time) error {
 	if _, err := s.Where("lease_id = ?", l.ID).Delete(&LeaseRepo{}); err != nil {
 		return err
 	}
 	l.State = state
-	l.EndedAt = &now
+	l.EndedAt = &at
 	if _, err := s.ID(l.ID).Cols("state", "ended_at").Update(l); err != nil {
 		return err
 	}
-	if err := addLeaseEvent(s, l.ID, state, "", l.PrsDone, l.PrsTotal); err != nil {
+	ended := &LeaseEvent{LeaseID: l.ID, Kind: state, PrsDone: l.PrsDone, PrsTotal: l.PrsTotal, Created: at}
+	if _, err := s.NoAutoTime().Insert(ended); err != nil {
 		return err
 	}
 	return syncLeaseCard(s, l)

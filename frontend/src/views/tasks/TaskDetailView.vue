@@ -80,6 +80,7 @@
 				<BucketSelect
 					:task="task"
 					:can-write="canWrite"
+					:release-first="claimPanel?.releaseFirst"
 				/>
 			</nav>
 
@@ -88,6 +89,7 @@
 			<!-- Fork: an item of the Work board shows its claim (docs/work.md). -->
 			<WorkClaimPanel
 				v-if="project?.identifier === WORK_IDENTIFIER"
+				ref="claimPanel"
 				:task="task"
 			/>
 
@@ -1102,6 +1104,8 @@ const activeFieldElements: { [id in FieldType]: HTMLElement | null } = reactive(
 const dueDatePicker = useTemplateRef<InstanceType<typeof Datepicker>>('dueDatePicker')
 const startDatePicker = useTemplateRef<InstanceType<typeof Datepicker>>('startDatePicker')
 const endDatePicker = useTemplateRef<InstanceType<typeof Datepicker>>('endDatePicker')
+// Fork: done moves a claimed Work item out of Doing, so its claim panel asks Release's question first (docs/work.md).
+const claimPanel = useTemplateRef<InstanceType<typeof WorkClaimPanel>>('claimPanel')
 
 function setFieldRef(name: FieldType, e: Element | ComponentPublicInstance | null) {
 	const element = e instanceof Element ? e : e?.$el
@@ -1225,6 +1229,10 @@ async function deleteTask() {
 }
 
 async function toggleTaskDone() {
+	if (!task.value.done && claimPanel.value?.releaseFirst('Done')) {
+		return
+	}
+
 	const newTask = {
 		...task.value,
 		done: !task.value.done,
@@ -1241,7 +1249,7 @@ async function toggleTaskDone() {
 }
 
 async function markDoneAndGoBack() {
-	if (!canWrite.value || task.value.done) {
+	if (!canWrite.value || task.value.done || claimPanel.value?.releaseFirst('Done')) {
 		return
 	}
 

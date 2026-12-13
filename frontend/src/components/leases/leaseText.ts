@@ -1,4 +1,6 @@
 // Fork (lsannicolas/vikunja): words and numbers the lease card and sheet share.
+import {nextTick} from 'vue'
+
 import type {Lease, LeaseBoard, LeaseWaiter} from '@/client/queries/leases'
 
 export function isWaiter(x: Lease | LeaseWaiter): x is LeaseWaiter {
@@ -12,11 +14,40 @@ export function holderMark(holder: string): string {
 }
 
 // A holder names its machine, then its thread: "T3 · Fleet block sweep" is machine T3 (mark T3), thread "Fleet block
-// sweep"; "Mac · Claude Code" is Mac (mark M). A holder without the dot is its own thread name.
+// sweep"; "Mac · Claude Code" is Mac (mark M). A holder without the dot is its own thread name. Nothing on screen
+// keeps the dot: further parts join the name with commas.
 export function holderParts(holder: string): {machine: string, mark: string, name: string} {
 	const [machine = '', ...rest] = holder.split('·').map(s => s.trim())
 	if (!rest.length) return {machine: holder.trim().split(/\s+/)[0] ?? '', mark: holderMark(holder), name: holder.trim()}
-	return {machine, mark: holderMark(machine), name: rest.join(' · ')}
+	return {machine, mark: holderMark(machine), name: rest.join(', ')}
+}
+
+// A holder in a sentence: "T3 (Fleet block sweep)", or a holder without the dot as it is. The server words its
+// refusals the same way.
+export function holderWords(holder: string): string {
+	const {machine, name} = holderParts(holder)
+	return holder.includes('·') ? `${machine} (${name})` : name
+}
+
+// Focus goes back to a card after a sheet or a question closes. A card that moved to another column is drawn anew
+// there, so it is found by its task id once the board has drawn it: TanStack Query tells the view about new data on a
+// zero timeout, and the view draws on the next tick. A folded column hides its cards, so a card that went into one
+// gives the focus to the card that was beside it, read before it moved, or else to the page's main area.
+export async function focusCard(taskId: number, beside = cardBeside(taskId)) {
+	await new Promise(resolve => setTimeout(resolve))
+	await nextTick()
+	const card = (id?: number) => id ? document.querySelector<HTMLElement>(`.task-item[data-task-id="${id}"] :is(a[href], button)`) : null
+	for (const target of [card(taskId), card(beside), document.getElementById('main-content')]) {
+		target?.focus()
+		if (target && document.activeElement === target) return
+	}
+}
+
+// The card next to a card in its column, or the one before it.
+export function cardBeside(taskId: number): number | undefined {
+	const item = document.querySelector(`.task-item[data-task-id="${taskId}"]`)
+	const near = [item?.nextElementSibling, item?.previousElementSibling].find(e => e?.matches('.task-item[data-task-id]'))
+	return Number((near as HTMLElement | undefined)?.dataset.taskId) || undefined
 }
 
 export function clock(iso: string | undefined): string {

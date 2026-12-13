@@ -166,7 +166,8 @@ import LeaseCardFace from '@/components/leases/LeaseCardFace.vue'
 import LeaseSheet from '@/components/leases/LeaseSheet.vue'
 import {LEASE_BOARD_TITLE, useLeaseForTask} from '@/client/queries/leases'
 import WorkCardFace from '@/components/work/WorkCardFace.vue'
-import {WORK_IDENTIFIER, useWorkClaim} from '@/client/queries/work'
+import {WORK_IDENTIFIER, useWorkClaim, workKanbanView} from '@/client/queries/work'
+import {useWorkBoardState} from '@/components/work/workBoardState'
 
 import {getHexColor, getTaskIdentifier} from '@/helpers/task'
 import type {Task as ITask} from '@/client/generated'
@@ -230,6 +231,12 @@ const isOverdue = computed(() => (
 ))
 
 async function toggleTaskDone(task: TaskResponse) {
+	// Fork: done moves a claimed Work item out of Doing, so its card asks Release's question first (docs/work.md).
+	const workView = claim.value && !task.done ? workKanbanView(projectList.projects[task.project_id]) : undefined
+	if (workView?.id && workView.done_bucket_id) {
+		useWorkBoardState().askRelease({project: task.project_id, view: workView.id, task, bucket: {id: workView.done_bucket_id, title: 'Done'}})
+		return
+	}
 	const isRecurringTask = task.repeat_after > 0 || task.repeat_mode === TASK_REPEAT_MODES.REPEAT_MODE_MONTH
 	const wasBeingMarkedDone = !task.done
 	

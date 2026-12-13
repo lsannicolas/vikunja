@@ -54,7 +54,8 @@ The Work project
 - `bucket` is the item's column title in lower case. A column the owner made shows under its own title.
 - `url` is the task's page in the web UI. `due`, `claim` and `lapsed` are left out when there are none.
 - `lapsed` is the item's last claim when that claim lapsed (it was not renewed in time), until the item is claimed
-  again or the owner clears it with `clear-lapse`, which adds a `cleared` event to that lease. A claim that ended any
+  again or the owner clears it with `clear-lapse`, which adds a `cleared` event to that lease. Its `lapsed_at` is
+  when the claim ran out (its `expires_at`), however late a call noticed. A claim that ended any
   other way (unclaim, release, `finish`) leaves no lapse. `prs_done` and `prs_total` are the lapsed claim's, so the
   open PRs are `prs_total - prs_done`.
 
@@ -104,9 +105,12 @@ Claimed items
   Ready to Doing, a claim in review from Ready or Doing to Review, and an ended claim (unclaim, release or lapse)
   from Doing or Review back to Ready. Every call on the claim, a renew too, applies this.
 - While the claim is held, its card moves only between Doing and Review. Vikunja's own move of the card anywhere
-  else (a drag, the task's bucket picker, `PUT .../buckets/{bucket}/tasks`) answers 409 with code 90001 and
-  `details: {reason: "claimed", holder, expires_at}`, and nothing moves: release the claim first. A claim past its
-  end does not hold the card (it lapses on the next lease or work call).
+  else (a drag, the task's bucket picker, `PUT .../buckets/{bucket}/tasks`), and a task update that marks it done or
+  undone or moves it to another project (Mark task done!, a checkbox, `POST /tasks/{id}`, a v2 PATCH), answers 409
+  with code 90001 and `details: {reason: "claimed", holder, expires_at}`, and nothing changes: release the claim
+  first. Its message names the holder in words: "The work item is claimed by T3 (Fleet block sweep): release the
+  claim before moving it out of Doing or Review." A claim past its end does not hold the card (it lapses on the next
+  lease or work call).
 - The board never blocks a claim's own changes. When it refuses one of those moves (the column is at its task limit,
   or the Work project is archived), the card stays where it is and the renew, unclaim, release or lapse goes through.
   `finish` moves the card as a drag does, so a full Review or Done column, or an archived Work project, refuses it
@@ -123,8 +127,8 @@ Permissions
 
 ## Web UI
 
-- A card in a project with the identifier `SL` uses `components/work/WorkCardFace.vue`: the ref in mono, priority,
-  title and repo tags, then while claimed the PRs in words and a neutral meter ("2 of 3 PRs merged", "watching the
+- A card in a project with the identifier `SL` uses `components/work/WorkCardFace.vue`: the ref in mono, the
+  priority in words ("High priority", in the line's own colour), title and repo tags, then while claimed the PRs in words and a neutral meter ("2 of 3 PRs merged", "watching the
   deploy" in review) and one claim line: the machine's mark (the holder split at its `·`: "T3 · Fleet block sweep" is
   T3, "Mac · Claude Code" is M), the thread's name, and when it next needs its holder as its own `<time>`: "renews
   15:41" (the last renew or the claim plus an hour), "ends 18:41" once that renew is overdue, and in the last renewal
@@ -132,7 +136,8 @@ Permissions
   icon. An item whose last claim lapsed shows "Claim lapsed 14:02, T3, 2 PRs open" in the warn colour until it is
   claimed again or cleared, except in Done. Claims come from the lease list (`GET /leases`, active and the newest 100
   ended) the cards share; a lapse older than those shows on the item's page only. Colour is only for a late or lapsed
-  claim and a failure: meters, chips and released leases are neutral.
+  claim and a failure: priorities, meters, chips and released leases are neutral. No holder on screen keeps its `·`:
+  in a sentence it reads "T3 (Fleet block sweep)".
 - The task of an item shows `components/work/WorkClaimPanel.vue` under its heading, with nothing above it: one fact
   per row (Holder, its thread name linking to the thread; Renews or Ends; Claimed; Stage in review), the item's PRs as
   links with the claim's merged count, or for a lapse its time, holder and PRs with Clear lapse (`POST
@@ -140,23 +145,32 @@ Permissions
   the current end plus an hour, at most 8 h from now), Move to… (the five columns, current one marked), and Release
   at the far end. Release asks in place ("Release SL-12 to Ready?", Keep focused, Esc keeps) and then ends exactly the
   claim on screen (`DELETE /leases/{lease_id}`), so a claim another agent took since is left alone. Moving a claimed
-  item out of Doing and Review asks "Release SL-12 and move it to Done?" and then releases and moves. Extend, Release
-  and the moves say they are busy ("Extending…") and disable the foot; a failure stays in the panel as `role="alert"`
-  and says what is now true ("The claim lapsed at 14:02; SL-12 is back in Ready. Nothing was extended.").
+  item out of Doing and Review asks "Release SL-12 and move it to Done?" and then releases and moves; Mark task done!,
+  its shortcut and the bucket picker ask the same question in the panel rather than meet the server's refusal.
+  Extend, Release and the moves say they are busy ("Extending…") and keep the focus (`aria-disabled`, not
+  `disabled`); the rest of the foot waits, in `--muted`, never faded. A failure stays in the panel as `role="alert"`
+  and says what is now true ("The claim lapsed at 14:02; SL-12 is back in Ready. Nothing was extended."). When the
+  button that acted goes away (Release, a move, Ready for agents, Clear lapse), the panel takes the focus and its
+  status line says what is now true ("Released. SL-12 is back in Ready."); the task's page is read again too. Keep
+  gives the focus back to what asked.
 - The board (`ProjectKanban.vue`, through `components/work/useWorkKanban.ts`): every column header shows its count;
   quick add only at the foot of Inbox and Ready; no Create a bucket; each empty column says what arrives there and
   from where; Done starts folded until the owner unfolds it; from 600 px the columns share the pane, so Ready, Doing
   and Review are on screen at 1280. It reads itself again every 30 s, like the lease list, so a claim's time stays
-  true. A claimed card dragged out of Doing or Review goes back and asks Release's question on the card; a move the
-  server refuses (an agent claimed the card while it was dragged) goes back and says why on the card. Under 600 px,
-  where one column shows at a time, the cards do not drag: a long press opens Move to in a sheet.
+  true. A claimed card dragged out of Doing or Review, or Ctrl- or Cmd-clicked to mark it done, asks Release's
+  question on the card; Keep and a finished release give the focus back to the card, wherever it now is. A move the
+  server refuses (an agent claimed the card while it was dragged) goes back, says why on the card, and the board is
+  read again so the card shows the claim. Under 600 px, where one column shows at a time, the cards do not drag: a
+  long press opens Move to in a sheet.
 - Every board, not only this one, shows skeleton columns with `aria-busy` while it loads and says in the pane when it
   did not load, with Retry (only a failed refresh of a loaded board still raises the error toast). A column's menu is a 44 px target on a touch screen. Cards in the done column carry no Done
   badge and its mark is neutral.
 - The lease sheet and the Move sheet share `components/leases/FloatSheet.vue`: its veil (z-index 30) and the sheet
-  (31) lie over the bars (the kit's tab bar is 20, Vikunja's top bar 30 and earlier in the page), the page behind is
-  inert while it is open, and focus goes back to the opener on close. On a desktop it stands at the right edge from
-  under the top bar; under 600 px it rises from the foot.
+  (31) lie over the bars (the kit's tab bar is 20, Vikunja's top bar 30 and earlier in the page). While it is open
+  every other child of the body is inert (the page, and Vikunja's bottom banners, which also hide) except the
+  toasts, and Esc closes it wherever the focus is. On close the focus goes back to the card it belongs to, found again
+  if it moved, or else to what opened it. On a desktop it stands at the right edge from under the top bar; under
+  600 px it rises from the foot.
 - Quick add on the Work board is Vikunja's own: a task added in a column lands there.
 - Like the lease UI, its words are English literals, not translations. The board's load failure and Retry are
   translations (`project.kanban.loadFailed`, `project.kanban.retry`), since every board shows them.
@@ -165,11 +179,12 @@ Permissions
 
 Backend: `pkg/migration/20261213120000.go` (adds `leases.work_item`), `pkg/models/work.go` (+ test),
 `pkg/routes/api/v1/work.go`, `pkg/webtests/work_test.go`, and hunks in `pkg/models/leases.go`,
-`pkg/models/kanban_task_bucket.go` (the claimed-card move guard), `pkg/models/api_routes.go`, `pkg/routes/routes.go`,
+`pkg/models/kanban_task_bucket.go` (the claimed-card move guard), `pkg/models/tasks.go` (the same guard on done and
+project changes), `pkg/models/api_routes.go`, `pkg/routes/routes.go`,
 `pkg/routes/api/v1/leases.go` and the two token invariant tests above.
 
 Frontend: `src/client/queries/work.ts`, `src/components/work/`, the shared lease look in
 `src/components/leases/` (`lease.scss`, `FloatSheet.vue`, `ReleaseAsk.vue`), and hunks in
-`src/client/queries/leases.ts`, `leaseText.ts`, `KanbanCard.vue`, `TaskDetailView.vue`, `ProjectKanban.vue`,
-`src/composables/useKanban.ts` (the refetch interval), `src/client/queries/taskMutations.ts` (a move's `quiet`),
+`src/client/queries/leases.ts`, `leaseText.ts`, `KanbanCard.vue`, `TaskDetailView.vue`, `BucketSelect.vue`,
+`ProjectKanban.vue`, `src/composables/useKanban.ts` (the refetch interval), `src/client/queries/taskMutations.ts` (a move's `quiet`),
 `src/helpers/saveCollapsedBucketState.ts`, `src/styles/house.scss` and `src/i18n/lang/en.json` (two keys).

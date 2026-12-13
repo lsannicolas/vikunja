@@ -6,10 +6,12 @@ import {computed, type MaybeRefOrGetter, toValue} from 'vue'
 import type {Task} from '@/client/generated'
 import {client} from '@/client/generated/client.gen'
 import {ApiError} from '@/client/problem'
+import {holderWords} from '@/components/leases/leaseText'
 import {useProjects} from '@/composables/useProjects'
 import {PROJECT_VIEW_KINDS} from '@/constants/projectView'
 import {contextMutationOptions} from './contextMutation'
 import {bucketsQuery} from './kanban'
+import type {ProjectResponse} from './projects'
 import {type Lease, type LeaseBoard, leaseBoardQuery, leaseKeys, refreshBoards, useReleaseLeaseMutation} from './leases'
 import {useMoveTaskMutation} from './taskMutations'
 
@@ -81,12 +83,13 @@ export function heldClaim(board: LeaseBoard | undefined, taskId: number): Lease 
 	return board?.leases.find(l => l.work_item === taskId && (l.state === 'active' || l.state === 'review'))
 }
 
-// The item's last claim, as a lapse, when it lapsed and was not cleared: the same rule as the item's `lapsed`.
+// The item's last claim, as a lapse, when it lapsed and was not cleared: the same rule as the item's `lapsed`. A claim
+// lapses at its expires_at, however late the server noticed.
 // shortcut: the board holds the newest 100 ended leases, so an older lapse shows on the item's page only.
 export function lastLapse(board: LeaseBoard | undefined, taskId: number): WorkLapse | undefined {
 	const last = board?.leases.filter(l => l.work_item === taskId).reduce<Lease | undefined>((a, l) => !a || l.id > a.id ? l : a, undefined)
-	if (!last || last.state !== 'lapsed' || !last.ended_at || last.events.some(e => e.kind === 'cleared')) return undefined
-	return {holder: last.holder, thread_url: last.thread_url, lease_id: last.id, lapsed_at: last.ended_at,
+	if (!last || last.state !== 'lapsed' || last.events.some(e => e.kind === 'cleared')) return undefined
+	return {holder: last.holder, thread_url: last.thread_url, lease_id: last.id, lapsed_at: last.expires_at,
 		prs_done: last.prs_done, prs_total: last.prs_total}
 }
 
@@ -98,11 +101,15 @@ export function useWorkClaim(taskId: MaybeRefOrGetter<number>, enabled: MaybeRef
 	return {claim, lapse, board}
 }
 
+// The Work project's kanban view: its one manual kanban.
+export function workKanbanView(project: ProjectResponse | undefined) {
+	return project?.views.find(v => v.view_kind === PROJECT_VIEW_KINDS.KANBAN && v.bucket_configuration_mode === 'manual')
+}
+
 // The Work project's kanban view and its columns.
 export function useWorkColumns(projectId: MaybeRefOrGetter<number>) {
 	const projectList = useProjects()
-	const view = computed(() => projectList.projects[toValue(projectId)]?.views.find(v =>
-		v.view_kind === PROJECT_VIEW_KINDS.KANBAN && v.bucket_configuration_mode === 'manual'))
+	const view = computed(() => workKanbanView(projectList.projects[toValue(projectId)]))
 	const {data: buckets} = useQuery(computed(() => bucketsQuery(toValue(projectId), view.value?.id ?? 0)))
 	const columns = computed(() => (buckets.value ?? []).flatMap(b => b.id ? [{id: b.id, title: b.title ?? ''}] : []))
 	return {view, buckets: columns}
@@ -112,7 +119,7 @@ export function useWorkColumns(projectId: MaybeRefOrGetter<number>) {
 export function moveFailure(ref: string, to: string, e: unknown, released: boolean): string {
 	const details = e instanceof ApiError ? e.details as {reason?: string, holder?: string} | undefined : undefined
 	if (details?.reason === 'claimed') {
-		return `${ref} is claimed by ${details.holder ?? 'an agent'}, so its card went back. Release the claim to move it.`
+		return `${ref} is claimed by ${details.holder ? holderWords(details.holder) : 'an agent'}, so it did not move. Release the claim to move it.`
 	}
 	const detail = e instanceof Error ? e.message : String(e)
 	return released
@@ -137,7 +144,7 @@ export function useWorkMove() {
 		const releaseFirst = claim !== undefined && !CLAIM_COLUMNS.includes(bucket.title)
 		if (releaseFirst) {
 			try {
-				await release.mutateAsync({id: claim.id})
+				await release.mutateAsync({id: claim.id, taskId: claim.work_item})
 			} catch (e) {
 				return `Release did not go through: ${e instanceof Error ? e.message : String(e)}. ${ref} has not moved.`
 			}
@@ -157,7 +164,7 @@ export function useClearLapseMutation() {
 		mutationFn: async ({taskId}: {taskId: number}) => {
 			await client.post({url: `/work/${taskId}/clear-lapse`, body: {}, headers: {'Content-Type': 'application/json'}})
 		},
-		onSettled: (_input, qc) => refreshBoards(qc),
+		onSettled: ({taskId}, qc) => refreshBoards(qc, taskId),
 		toastError: () => false,
 	}))
 }

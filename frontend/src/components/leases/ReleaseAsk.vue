@@ -1,5 +1,6 @@
 <template>
-	<!-- Fork: Release asks in place. Keep has the focus, so a stray Enter keeps the claim; Esc keeps it too. -->
+	<!-- Fork: Release asks in place. Keep has the focus, so a stray Enter keeps the claim; Esc keeps it too. While it
+	releases, Release keeps the focus and says so. -->
 	<div
 		class="release-ask"
 		role="group"
@@ -26,9 +27,9 @@
 			<button
 				class="lease-btn is-danger"
 				type="button"
-				:disabled="busy"
+				:aria-disabled="busy || undefined"
 				:aria-busy="busy || undefined"
-				@click="emit('release')"
+				@click="busy || emit('release')"
 			>
 				{{ busy ? 'Releasing…' : 'Release' }}
 			</button>

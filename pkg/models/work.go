@@ -143,9 +143,22 @@ func (e *ErrWorkConflict) Error() string { return "work item: " + e.Reason }
 func (e *ErrWorkConflict) HTTPError() web.HTTPError {
 	message := "The work item is " + e.Reason + "."
 	if e.Reason == "claimed" {
-		message = "The work item is claimed by " + e.Holder + ": release the claim before moving its card out of Doing or Review."
+		message = "The work item is claimed by " + holderWords(e.Holder) + ": release the claim before moving it out of Doing or Review."
 	}
 	return web.HTTPError{HTTPCode: http.StatusConflict, Code: ErrCodeWorkItemClaimed, Message: message, Details: e}
+}
+
+// holderWords is how a message names a holder, without its middle dots: "T3 · Fleet block sweep" (the machine, then
+// the thread) is "T3 (Fleet block sweep)", as the web UI says it.
+func holderWords(holder string) string {
+	parts := strings.Split(holder, "·")
+	for i := range parts {
+		parts[i] = strings.TrimSpace(parts[i])
+	}
+	if len(parts) == 1 {
+		return parts[0]
+	}
+	return parts[0] + " (" + strings.Join(parts[1:], ", ") + ")"
 }
 
 // ErrWorkItemNotFound: no such item in the owner's Work project (404).
@@ -240,21 +253,24 @@ func claimOf(s *xorm.Session, taskID int64) (*Lease, error) {
 	return l, err
 }
 
-// checkClaimedCardMove refuses a card move by hand (Vikunja's task bucket route) that would take a claimed item out
-// of Doing and Review: the owner releases the claim first, so a claimed item never sits where it looks free, and a
-// drag that races an agent's claim is refused instead of undoing it (409 claimed). The claim's own moves do not pass
-// here. A claim past its end counts as lapsed.
+// checkClaimedCardMove refuses a card move by hand (Vikunja's task bucket route, or its task update when done or the
+// project changes) that would take a claimed item out of Doing and Review: the owner releases the claim first, so a
+// claimed item never sits where it looks free, and a move that races an agent's claim is refused instead of undoing
+// it (409 claimed). bucketID 0 is a move that leaves both columns whatever the bucket. The claim's own moves do not
+// pass here. A claim past its end counts as lapsed.
 func checkClaimedCardMove(s *xorm.Session, taskID, bucketID int64) error {
 	l, err := heldClaim(s, taskID)
 	if err != nil || l == nil || !l.ExpiresAt.After(time.Now()) {
 		return err
 	}
-	target := &Bucket{}
-	if _, err := s.ID(bucketID).Get(target); err != nil {
-		return err
-	}
-	if target.Title == workDoing || target.Title == workReview {
-		return nil
+	if bucketID != 0 {
+		target := &Bucket{}
+		if _, err := s.ID(bucketID).Get(target); err != nil {
+			return err
+		}
+		if target.Title == workDoing || target.Title == workReview {
+			return nil
+		}
 	}
 	ends := l.ExpiresAt.UTC()
 	return &ErrWorkConflict{Reason: "claimed", Holder: l.Holder, ExpiresAt: &ends}
@@ -826,12 +842,13 @@ func loadWorkItems(s *xorm.Session, b *leaseBoard, tasks []*Task) ([]*WorkItem, 
 				ExpiresAt: l.ExpiresAt.UTC(),
 				CreatedAt: l.CreatedAt.UTC(),
 			}
-		} else if l := lapses[t.ID]; l != nil && l.EndedAt != nil {
+		} else if l := lapses[t.ID]; l != nil {
+			// A claim lapses when its time runs out, however late a call notices it.
 			item.Lapsed = &WorkLapse{
 				Holder:    l.Holder,
 				ThreadURL: l.ThreadURL,
 				LeaseID:   l.ID,
-				LapsedAt:  l.EndedAt.UTC(),
+				LapsedAt:  l.ExpiresAt.UTC(),
 				PrsDone:   l.PrsDone,
 				PrsTotal:  l.PrsTotal,
 			}

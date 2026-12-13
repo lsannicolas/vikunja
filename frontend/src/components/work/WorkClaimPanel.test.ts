@@ -7,6 +7,8 @@ const api = vi.hoisted(() => ({
 	item: {} as Record<string, unknown>,
 	leases: [] as Record<string, unknown>[],
 	calls: [] as string[],
+	// what a POST waits for, so a test can hold Extend busy
+	gate: Promise.resolve() as Promise<unknown>,
 }))
 
 // The lease and work routes have no generated SDK: the panel reaches them through the bare client.
@@ -19,11 +21,14 @@ vi.mock('@/client/generated/client.gen', () => ({
 		}),
 		post: vi.fn(async ({url}: {url: string}) => {
 			api.calls.push(`POST ${url}`)
+			await api.gate
 			return {data: {}}
 		}),
+		// The server's release sends the item back to Ready.
 		delete: vi.fn(async ({url}: {url: string}) => {
 			api.calls.push(`DELETE ${url}`)
 			api.leases = []
+			api.item = {...api.item, bucket: 'ready', claim: undefined}
 			return {data: {}}
 		}),
 	},
@@ -82,6 +87,7 @@ const button = (w: Awaited<ReturnType<typeof mountPanel>>, name: string) =>
 
 beforeEach(() => {
 	api.calls = []
+	api.gate = Promise.resolve()
 })
 
 describe("Release's confirm", () => {
@@ -122,6 +128,83 @@ describe("Release's confirm", () => {
 		expect(api.calls).toEqual(['DELETE /leases/7'])
 		w.unmount()
 	})
+
+	it('says where the item went once released, with focus on the panel', async () => {
+		const w = await mountPanel()
+		await button(w, 'Release')!.trigger('click')
+		await w.findAll('.release-ask button').find(b => b.text() === 'Release')!.trigger('click')
+		await flushPromises()
+		expect(w.find('[role="status"]').text()).toBe('Released. SL-12 is back in Ready.')
+		expect(document.activeElement).toBe(w.find('.work-claim').element)
+		w.unmount()
+	})
+
+	it('asks for the page\'s other ways out of Doing, then releases and moves', async () => {
+		const w = await mountPanel()
+		const panel = w.vm as unknown as {releaseFirst: (to: string) => boolean}
+		expect(panel.releaseFirst('Review')).toBe(false)
+		expect(panel.releaseFirst('Done')).toBe(true)
+		await flushPromises()
+		expect(w.text()).toContain('Release SL-12 and move it to Done?')
+		expect(api.calls).toEqual([])
+
+		await w.findAll('.release-ask button').find(b => b.text() === 'Release')!.trigger('click')
+		await flushPromises()
+		expect(api.calls).toEqual(['DELETE /leases/7', 'MOVE to 5'])
+		expect(w.find('[role="status"]').text()).toBe('Released. SL-12 is in Done.')
+		w.unmount()
+	})
+
+	it('gives focus back to what asked on Keep', async () => {
+		const done = document.body.appendChild(document.createElement('button'))
+		const w = await mountPanel()
+		done.focus()
+		;(w.vm as unknown as {releaseFirst: (to: string) => boolean}).releaseFirst('Done')
+		await flushPromises()
+		expect(document.activeElement?.textContent?.trim()).toBe('Keep')
+		await button(w, 'Keep')!.trigger('click')
+		await flushPromises()
+		expect(document.activeElement).toBe(done)
+		w.unmount()
+		done.remove()
+	})
+
+	it('lets an unclaimed item go to Done itself', async () => {
+		api.item = item('ready', false)
+		api.leases = []
+		const w = await mountPanel()
+		expect((w.vm as unknown as {releaseFirst: (to: string) => boolean}).releaseFirst('Done')).toBe(false)
+		w.unmount()
+	})
+})
+
+describe('a busy Extend', () => {
+	it('keeps the focus and says it is busy, and the other buttons wait', async () => {
+		api.item = item('doing', true)
+		api.leases = [CLAIM]
+		let open = () => {}
+		api.gate = new Promise<void>(resolve => { open = resolve })
+		const w = await mountPanel()
+		const extend = button(w, 'Extend 1 h')!
+		;(extend.element as HTMLButtonElement).focus()
+		await extend.trigger('click')
+
+		expect(extend.text()).toBe('Extending…')
+		expect((extend.element as HTMLButtonElement).disabled).toBe(false)
+		expect(extend.attributes('aria-disabled')).toBe('true')
+		expect(extend.attributes('aria-busy')).toBe('true')
+		expect(document.activeElement).toBe(extend.element)
+		expect((button(w, 'Release')!.element as HTMLButtonElement).disabled).toBe(true)
+
+		await extend.trigger('click')
+		expect(api.calls).toEqual(['POST /leases/7/renew'])
+
+		open()
+		await flushPromises()
+		expect(extend.text()).toBe('Extend 1 h')
+		expect(document.activeElement).toBe(extend.element)
+		w.unmount()
+	})
 })
 
 describe('Move to', () => {
@@ -154,6 +237,21 @@ describe('Move to', () => {
 		await w.findAll('.release-ask button').find(b => b.text() === 'Release')!.trigger('click')
 		await flushPromises()
 		expect(api.calls).toEqual(['DELETE /leases/7', 'MOVE to 5'])
+		expect(w.find('[role="status"]').text()).toBe('Released. SL-12 is in Done.')
+		expect(document.activeElement).toBe(w.find('.work-claim').element)
+		w.unmount()
+	})
+
+	it('gives focus back to the column that asked on Keep', async () => {
+		api.item = item('doing', true)
+		api.leases = [CLAIM]
+		const w = await mountPanel()
+		await button(w, 'Move to…')!.trigger('click')
+		await w.findAll('.work-move__list button').find(b => b.text() === 'Done')!.trigger('click')
+		await button(w, 'Keep')!.trigger('click')
+		await flushPromises()
+		expect(document.activeElement?.textContent?.trim()).toBe('Done')
+		expect(api.calls).toEqual([])
 		w.unmount()
 	})
 

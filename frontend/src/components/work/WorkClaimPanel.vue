@@ -1,8 +1,10 @@
 <template>
 	<section
 		v-if="item"
+		ref="panel"
 		class="work-claim"
 		:aria-label="`Claim on ${item.ref}`"
+		tabindex="-1"
 	>
 		<dl
 			v-if="claim || lapse || item.prs.length"
@@ -104,7 +106,7 @@
 
 		<ReleaseAsk
 			v-if="asking && claim"
-			:question="releaseQuestion(item.ref)"
+			:question="releaseQuestion(item.ref, asking)"
 			:busy="busy === 'release'"
 			@keep="keep"
 			@release="release"
@@ -117,7 +119,8 @@
 				v-if="!claim && item.bucket === 'inbox' && readyBucket"
 				class="lease-btn is-lit"
 				type="button"
-				:disabled="busy !== ''"
+				:disabled="busy !== '' && busy !== 'ready'"
+				:aria-disabled="busy === 'ready' || undefined"
 				:aria-busy="busy === 'ready' || undefined"
 				@click="markReady"
 			>
@@ -127,7 +130,8 @@
 				v-if="claim"
 				class="lease-btn"
 				type="button"
-				:disabled="busy !== ''"
+				:disabled="busy !== '' && busy !== 'extend'"
+				:aria-disabled="busy === 'extend' || undefined"
 				:aria-busy="busy === 'extend' || undefined"
 				@click="extend"
 			>
@@ -137,7 +141,8 @@
 				v-if="lapse && !claim"
 				class="lease-btn"
 				type="button"
-				:disabled="busy !== ''"
+				:disabled="busy !== '' && busy !== 'clear'"
+				:aria-disabled="busy === 'clear' || undefined"
 				:aria-busy="busy === 'clear' || undefined"
 				@click="clearLapse"
 			>
@@ -160,7 +165,7 @@
 				class="lease-btn is-danger is-end"
 				type="button"
 				:disabled="busy !== ''"
-				@click="asking = true"
+				@click="ask('Ready')"
 			>
 				Release
 			</button>
@@ -172,7 +177,7 @@
 			:item-ref="item.ref"
 			:current="current"
 			:claim="claim"
-			@moved="moving = false; refetch()"
+			@moved="moved"
 		/>
 		<p
 			v-if="failure"
@@ -181,6 +186,11 @@
 		>
 			{{ failure }}
 		</p>
+		<p
+			class="work-claim__status"
+			role="status"
+			v-text="status"
+		/>
 	</section>
 </template>
 
@@ -191,7 +201,9 @@ import {computed, nextTick, ref, useId, useTemplateRef} from 'vue'
 import type {Task} from '@/client/generated'
 import {useExtendLeaseMutation, useReleaseLeaseMutation} from '@/client/queries/leases'
 import {useMoveTaskMutation} from '@/client/queries/taskMutations'
-import {type WorkItem, moveFailure, useClearLapseMutation, useWorkClaim, useWorkColumns, workItemQuery} from '@/client/queries/work'
+import {
+	CLAIM_COLUMNS, type WorkItem, moveFailure, useClearLapseMutation, useWorkClaim, useWorkColumns, useWorkMove, workItemQuery,
+} from '@/client/queries/work'
 import ReleaseAsk from '@/components/leases/ReleaseAsk.vue'
 import {claimTime, clock, holderParts, oneHourMore, releaseQuestion, when} from '@/components/leases/leaseText'
 import {useGlobalNow} from '@/composables/useGlobalNow'
@@ -229,20 +241,56 @@ const current = computed(() => buckets.value.find(b => b.title.toLowerCase() ===
 const bucketTitle = (it: WorkItem | undefined) => buckets.value.find(b => b.title.toLowerCase() === it?.bucket)?.title ?? 'its column'
 
 const moveTask = useMoveTaskMutation()
+const moveItem = useWorkMove()
 const extendLease = useExtendLeaseMutation()
 const releaseLease = useReleaseLeaseMutation()
 const clearMutation = useClearLapseMutation()
 const busy = ref<'' | 'ready' | 'extend' | 'release' | 'clear'>('')
-const asking = ref(false)
+// The column Release's question sends the item to, empty when nothing asks: Ready for Release itself, any other
+// column for a move out of Doing and Review asked from elsewhere on the page.
+const asking = ref('')
 const moving = ref(false)
 const failure = ref('')
+// What the last action left true, once the button that did it has gone.
+const status = ref('')
 const moveId = useId()
+const panel = useTemplateRef<HTMLElement>('panel')
 const releaseButton = useTemplateRef<HTMLButtonElement>('releaseButton')
+let askedFrom: HTMLElement | null = null
 
+function ask(to: string, from: Element | null = null) {
+	askedFrom = from instanceof HTMLElement ? from : null
+	moving.value = false
+	asking.value = to
+}
+
+// Keep (or Esc) gives focus back to what asked, or to Release when that is gone or hidden (a closed menu's item).
 async function keep() {
-	asking.value = false
+	asking.value = ''
 	await nextTick()
-	releaseButton.value?.focus()
+	askedFrom?.focus()
+	if (!askedFrom || document.activeElement !== askedFrom) (releaseButton.value ?? panel.value)?.focus()
+}
+
+// The page's other ways out of Doing and Review for a claimed item (Mark task done! and its shortcut, the bucket
+// picker) ask Release's question here instead of being refused. True when it asked: the caller then does nothing.
+function releaseFirst(to: string, from: Element | null = document.activeElement): boolean {
+	if (!item.value || !claim.value || CLAIM_COLUMNS.includes(to) || !buckets.value.some(b => b.title === to)) return false
+	ask(to, from)
+	return true
+}
+defineExpose({releaseFirst})
+
+// An action whose button goes away says what it left true, and focus moves to the panel instead of the page.
+function settled(text: string) {
+	status.value = text
+	panel.value?.focus()
+}
+
+function moved(to: string, released: boolean) {
+	moving.value = false
+	refetch()
+	settled(`${released ? 'Released. ' : ''}${item.value?.ref} is in ${to}.`)
 }
 
 // What a failed Extend or Release leaves true, from the item as the server has it now.
@@ -260,9 +308,12 @@ async function failed(verb: 'Extend' | 'Release', e: unknown) {
 	failure.value = `${verb} did not go through: ${detail}.${claim.value ? ` The claim still ends ${clock(claim.value.expires_at)}.` : ''}`
 }
 
+// One request at a time. The button that sent it keeps the focus and says it is busy, so a second press does nothing.
 async function run(kind: typeof busy.value, action: () => Promise<unknown>, onError: (e: unknown) => Promise<void> | void) {
+	if (busy.value) return
 	busy.value = kind
 	failure.value = ''
+	status.value = ''
 	try {
 		await action()
 	} catch (e) {
@@ -275,10 +326,11 @@ async function run(kind: typeof busy.value, action: () => Promise<unknown>, onEr
 function markReady() {
 	const bucket = readyBucket.value
 	if (!view.value?.id || !bucket) return
-	return run('ready',
-		() => moveTask.mutateAsync({project: projectId.value, view: view.value!.id!, bucket: bucket.id, task: props.task, quiet: true})
-			.then(() => refetch()),
-		e => { failure.value = moveFailure(item.value?.ref ?? '', 'Ready', e, false) })
+	return run('ready', async () => {
+		await moveTask.mutateAsync({project: projectId.value, view: view.value!.id!, bucket: bucket.id, task: props.task, quiet: true})
+		await refetch()
+		settled(`${item.value?.ref} is in Ready.`)
+	}, e => { failure.value = moveFailure(item.value?.ref ?? '', 'Ready', e, false) })
 }
 
 function extend() {
@@ -288,15 +340,31 @@ function extend() {
 }
 
 // Release ends exactly the claim on screen: if it lapsed and another agent claimed the item since, that claim stays.
+// Asked on the way to another column, it then moves the item there.
 async function release() {
 	const c = claim.value
 	if (!c) return
-	await run('release', () => releaseLease.mutateAsync({id: c.id}), e => failed('Release', e))
-	asking.value = false
+	const to = asking.value === 'Ready' ? undefined : buckets.value.find(b => b.title === asking.value)
+	await run('release', async () => {
+		if (to && view.value?.id) {
+			failure.value = await moveItem({project: projectId.value, view: view.value.id, task: props.task, ref: item.value?.ref ?? '', bucket: to, claim: c})
+			await refetch()
+			if (!failure.value) settled(`Released. ${item.value?.ref} is in ${to.title}.`)
+			return
+		}
+		await releaseLease.mutateAsync({id: c.id, taskId: c.work_item})
+		const {data: after} = await refetch()
+		settled(`Released. ${item.value?.ref} is back in ${bucketTitle(after)}.`)
+	}, e => failed('Release', e))
+	asking.value = ''
+	if (failure.value) panel.value?.focus()
 }
 
 function clearLapse() {
-	return run('clear', () => clearMutation.mutateAsync({taskId: taskId.value}), e => {
+	return run('clear', async () => {
+		await clearMutation.mutateAsync({taskId: taskId.value})
+		settled('Lapse cleared.')
+	}, e => {
 		failure.value = `Clear did not go through: ${e instanceof Error ? e.message : String(e)}.`
 	})
 }
@@ -323,18 +391,28 @@ function clearLapse() {
 	list-style: none;
 }
 
-// On a touch screen each PR link is its own 44 px target, stacked without overlap.
+// On a touch screen each PR link keeps the row's 44 px hit area drawn as a line of text, so the first sits on its
+// label's line; the gap keeps the stacked targets from overlapping.
 @media (pointer: coarse) {
 	.work-claim__prs {
-		gap: 0;
+		gap: 24px;
+	}
+}
 
-		a {
-			display: inline-flex;
-			align-items: center;
-			min-block-size: 44px;
-			padding-block: 0;
-			margin-block: 0;
-		}
+.work-claim:focus-visible {
+	outline: 2px solid var(--accent);
+	outline-offset: 4px;
+	border-radius: var(--r-group);
+}
+
+.work-claim__status {
+	margin: 0;
+	color: var(--muted);
+	font-size: var(--fs-meta);
+
+	// Empty, it stays in the page, so a screen reader hears what arrives, but takes no room in the column.
+	&:empty {
+		position: absolute;
 	}
 }
 

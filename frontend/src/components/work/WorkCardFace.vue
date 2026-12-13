@@ -2,12 +2,8 @@
 	<div class="lease-face">
 		<div class="lease-face__meta">
 			<span class="work-ref">{{ itemRef }}</span>
-			<PriorityLabel
-				v-if="task.priority > 0"
-				:priority="task.priority"
-				:done="task.done"
-				show-all
-			/>
+			<!-- In the line's own colour: a priority is not something the owner must act on (house rule 3). -->
+			<span v-if="task.priority > 0">{{ PRIORITY_WORDS[task.priority] }}</span>
 		</div>
 
 		<h3 class="lease-face__title">
@@ -90,7 +86,7 @@
 			class="work-card__ask"
 			:question="releaseQuestion(itemRef, ask.bucket.title)"
 			:busy="releasing"
-			@keep="board.keep()"
+			@keep="keep()"
 			@release="releaseAndMove"
 		/>
 		<p
@@ -109,9 +105,8 @@ import {computed, ref} from 'vue'
 import type {Lease} from '@/client/queries/leases'
 import type {TaskResponse} from '@/client/queries/tasks'
 import {type WorkLapse, useWorkMove} from '@/client/queries/work'
-import PriorityLabel from '@/components/tasks/partials/PriorityLabel.vue'
 import ReleaseAsk from '@/components/leases/ReleaseAsk.vue'
-import {claimTime, clock, holderParts, lapseText, prsText, releaseQuestion} from '@/components/leases/leaseText'
+import {cardBeside, claimTime, clock, focusCard, holderParts, lapseText, prsText, releaseQuestion} from '@/components/leases/leaseText'
 import {useGlobalNow} from '@/composables/useGlobalNow'
 import {getTaskIdentifier} from '@/helpers/task'
 import {useWorkBoardState} from './workBoardState'
@@ -123,6 +118,8 @@ const props = defineProps<{
 }>()
 
 const MAX_REPOS = 3
+// Vikunja's priorities 1 to 5 (src/constants/priorities.ts), as words.
+const PRIORITY_WORDS = ['', 'Low priority', 'Medium priority', 'High priority', 'Urgent', 'Do now']
 const {now} = useGlobalNow()
 
 const itemRef = computed(() => getTaskIdentifier(props.task))
@@ -144,13 +141,20 @@ const notice = computed(() => board.notice.value?.taskId === props.task.id ? boa
 const moveItem = useWorkMove()
 const releasing = ref(false)
 
+// Keep (or Esc) and a finished release give focus back to the card, found again wherever it now is.
+function keep(beside?: number) {
+	board.keep()
+	focusCard(props.task.id, beside)
+}
+
 async function releaseAndMove() {
 	const a = ask.value
-	if (!a) return
+	if (!a || releasing.value) return
+	const beside = cardBeside(props.task.id)
 	releasing.value = true
 	const failure = await moveItem({...a, ref: itemRef.value, claim: props.claim})
 	releasing.value = false
-	board.keep()
+	keep(beside)
 	if (failure) board.say(props.task.id, failure)
 }
 </script>
