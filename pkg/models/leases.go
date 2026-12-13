@@ -107,8 +107,10 @@ type Lease struct {
 	PrsTotal  int64      `xorm:"bigint not null default 0" json:"prs_total"`
 	Note      string     `xorm:"text null" json:"note"`
 	TaskID    int64      `xorm:"bigint not null default 0" json:"task_id"`
-	CreatedAt time.Time  `xorm:"created not null" json:"created_at"`
-	UpdatedAt time.Time  `xorm:"updated not null" json:"updated_at"`
+	// WorkItem is set on a claim (docs/work.md): the claimed task, whose own card is the lease's card.
+	WorkItem  int64     `xorm:"bigint not null default 0 index" json:"work_item"`
+	CreatedAt time.Time `xorm:"created not null" json:"created_at"`
+	UpdatedAt time.Time `xorm:"updated not null" json:"updated_at"`
 
 	Events []*LeaseEvent `xorm:"-" json:"events"`
 }
@@ -411,8 +413,8 @@ func checkReposFree(s *xorm.Session, repos []string) error {
 	return conflict
 }
 
-// takeLease writes a new lease and holds its keys. A racing acquire that took a key first fails the
-// unique index, and leaseTx retries.
+// takeLease writes a new lease and holds its keys: its repos, and for a claim the item's key too.
+// A racing acquire that took a key first fails the unique index, and leaseTx retries.
 func takeLease(s *xorm.Session, l *Lease, keys []string) error {
 	if _, err := s.Insert(l); err != nil {
 		return err
@@ -663,7 +665,7 @@ func RemoveLeaseWaiter(ctx context.Context, a *user.User, id int64) error {
 
 // ---- the board ----
 
-// leaseBoard is a project the agent APIs keep.
+// leaseBoard is a project the agent APIs keep: the lease board or the Work board.
 type leaseBoard struct {
 	projectID int64
 	viewID    int64
@@ -776,6 +778,9 @@ func leaseBucket(l *Lease) string {
 
 // syncLeaseCard writes the lease onto its card, making a new card if the owner deleted it.
 func syncLeaseCard(s *xorm.Session, l *Lease) error {
+	if l.WorkItem != 0 {
+		return syncClaimedItem(s, l)
+	}
 	owner, err := user.GetUserByID(s, l.OwnerID)
 	if err != nil {
 		return err

@@ -36,15 +36,19 @@ type leaseError struct {
 	Message string `json:"message"`
 }
 
+// leaseFail answers the lease and work APIs' own errors; anything else goes to the default handler.
 func leaseFail(c *echo.Context, err error) error {
 	var conflict *models.ErrLeaseConflict
+	var refused *models.ErrWorkConflict
 	var bad *models.ErrLeaseInvalid
 	switch {
 	case errors.As(err, &conflict):
 		return c.JSON(http.StatusConflict, conflict)
+	case errors.As(err, &refused):
+		return c.JSON(http.StatusConflict, refused)
 	case errors.As(err, &bad):
 		return c.JSON(http.StatusBadRequest, leaseError{bad.Message})
-	case errors.Is(err, models.ErrLeaseNotFound):
+	case errors.Is(err, models.ErrLeaseNotFound), errors.Is(err, models.ErrWorkItemNotFound):
 		return c.JSON(http.StatusNotFound, leaseError{err.Error()})
 	case errors.Is(err, models.ErrLeaseGone):
 		return c.JSON(http.StatusGone, leaseError{err.Error()})
