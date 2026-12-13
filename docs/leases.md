@@ -52,6 +52,8 @@ Token permissions (group `leases`): `read_all`, `create`, `renew`, `progress`, `
   Deleting a card by hand is harmless: the next call makes a new one. Dragging a card does not change its lease.
 - The web UI draws lease cards with `components/leases/LeaseCardFace.vue`; a click opens `LeaseSheet.vue`, where the
   owner can extend or release (the force-release override).
+- A lease with `work_item` set is a claim on a Work item (docs/work.md): its card is the item on the Work board, so
+  it has none here; renew, progress and DELETE work on it as on any lease.
 
 ## Fork changes to carry on an upstream rebase
 
