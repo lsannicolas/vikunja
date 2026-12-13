@@ -85,6 +85,12 @@
 
 			<ChecklistSummary :task="task" />
 
+			<!-- Fork: an item of the Work board shows its claim (docs/work.md). -->
+			<WorkClaimPanel
+				v-if="project?.identifier === WORK_IDENTIFIER"
+				:task="task"
+			/>
+
 			<!-- Content and buttons -->
 			<div class="columns mbs-2">
 				<!-- Content -->
@@ -694,6 +700,8 @@ import TaskSubscription from '@/components/misc/Subscription.vue'
 import CustomTransition from '@/components/misc/CustomTransition.vue'
 import AssigneeList from '@/components/tasks/partials/AssigneeList.vue'
 import BucketSelect from '@/components/tasks/partials/BucketSelect.vue'
+import WorkClaimPanel from '@/components/work/WorkClaimPanel.vue'
+import {WORK_IDENTIFIER} from '@/client/queries/work'
 import Reactions from '@/components/input/Reactions.vue'
 
 import {getProjectTitle} from '@/helpers/getProjectTitle'

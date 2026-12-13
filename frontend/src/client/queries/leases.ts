@@ -31,6 +31,8 @@ export type Lease = {
 	prs_total: number
 	note: string
 	task_id: number
+	// A claim on a Work item (docs/work.md) holds the item's id here; its card is the item itself.
+	work_item: number
 	created_at: string
 	events: LeaseEvent[]
 }
@@ -89,7 +91,7 @@ export function useLeaseForTask(taskId: MaybeRefOrGetter<number>, enabled: Maybe
 	return {item, board}
 }
 
-async function refreshBoards(qc: import('@tanstack/vue-query').QueryClient) {
+export async function refreshBoards(qc: import('@tanstack/vue-query').QueryClient) {
 	await Promise.all([
 		qc.invalidateQueries({queryKey: leaseKeys.all}),
 		// The server moved the card; the lease board is small, so reloading it is cheap.
