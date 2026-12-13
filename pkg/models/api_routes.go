@@ -269,15 +269,19 @@ func CollectRoutesForAPITokenUsage(route echo.RouteInfo, requiresJWT bool) {
 		return
 	}
 
-	// Fork: the lease API is one token permission group with named permissions, so
-	// an agent's token can be limited to it.
-	if perm, has := leaseTokenPermissions[route.Method+" "+strings.Replace(route.Path, "/api/v2/", "/api/v1/", 1)]; has {
+	// Fork: the agent APIs (leases, work) are token permission groups with named
+	// permissions, so an agent's token can be limited to them.
+	if gp, has := agentTokenPermissions[agentRouteKey(route.Method, route.Path)]; has {
 		table := apiTokenRoutes
 		if isV2Path(route.Path) {
 			table = apiTokenRoutesV2
 		}
-		ensureAPITokenRoutesGroup(table, "leases")
-		table["leases"][perm] = &RouteDetail{Path: route.Path, Method: route.Method}
+		ensureAPITokenRoutesGroup(table, gp.group)
+		rd := &RouteDetail{Path: route.Path, Method: route.Method}
+		table[gp.group][gp.perm] = rd
+		if gp == agentWorkCreate {
+			table[gp.group][WorkCreateReadyPermission] = rd
+		}
 		return
 	}
 
@@ -353,14 +357,45 @@ func CollectRoutesForAPITokenUsage(route echo.RouteInfo, requiresJWT bool) {
 
 }
 
-var leaseTokenPermissions = map[string]string{
-	"GET /api/v1/leases":                "read_all",
-	"POST /api/v1/leases":               "create",
-	"POST /api/v1/leases/:id/renew":     "renew",
-	"POST /api/v1/leases/:id/progress":  "progress",
-	"DELETE /api/v1/leases/:id":         "delete",
-	"POST /api/v1/leases/waiters":       "waiters_create",
-	"DELETE /api/v1/leases/waiters/:id": "waiters_delete",
+type agentPermission struct{ group, perm string }
+
+var agentWorkCreate = agentPermission{"work", "create"}
+
+// agentTokenPermissions names the permission each agent route needs, keyed by its v1 route; the same names
+// cover /api/v2. A permission may cover several routes (work.read_all), so these routes are authorised from
+// this table rather than from the one route each permission stores. work.create_ready has no route of its
+// own: it also allows POST /work, which then may land in Ready.
+var agentTokenPermissions = map[string]agentPermission{
+	"GET /api/v1/leases":                {"leases", "read_all"},
+	"POST /api/v1/leases":               {"leases", "create"},
+	"POST /api/v1/leases/:id/renew":     {"leases", "renew"},
+	"POST /api/v1/leases/:id/progress":  {"leases", "progress"},
+	"DELETE /api/v1/leases/:id":         {"leases", "delete"},
+	"POST /api/v1/leases/waiters":       {"leases", "waiters_create"},
+	"DELETE /api/v1/leases/waiters/:id": {"leases", "waiters_delete"},
+	"GET /api/v1/work":                  {"work", "read_all"},
+	"GET /api/v1/work/:ref":             {"work", "read_all"},
+	"POST /api/v1/work":                 agentWorkCreate,
+	"POST /api/v1/work/:ref/claim":      {"work", "claim"},
+	"POST /api/v1/work/:ref/note":       {"work", "note"},
+	"POST /api/v1/work/:ref/pr":         {"work", "pr"},
+	"POST /api/v1/work/:ref/finish":     {"work", "finish"},
+	"POST /api/v1/work/:ref/unclaim":    {"work", "unclaim"},
+}
+
+func agentRouteKey(method, path string) string {
+	return method + " " + strings.Replace(path, "/api/v2/", "/api/v1/", 1)
+}
+
+// tokenAuthorizesAgentRoute reports whether path is an agent route, and if so whether the token may use it.
+func tokenAuthorizesAgentRoute(token *APIToken, path, method string) (isAgentRoute, can bool) {
+	gp, has := agentTokenPermissions[agentRouteKey(method, path)]
+	if !has {
+		return false, false
+	}
+	perms := token.APIPermissions[gp.group]
+	return true, slices.Contains(perms, gp.perm) ||
+		(gp == agentWorkCreate && slices.Contains(perms, WorkCreateReadyPermission))
 }
 
 // Keys derive from all v1 and v2 routes, not registration order (GHSA-j5v7-qcwp-5g32).
@@ -573,6 +608,9 @@ func (t *APIToken) CanUseRoute(path, method string) bool {
 }
 
 func tokenAuthorizesRoute(token *APIToken, path, method string) bool {
+	if isAgentRoute, can := tokenAuthorizesAgentRoute(token, path, method); isAgentRoute {
+		return can
+	}
 	for rawGroup, perms := range token.APIPermissions {
 		group := canonicalAPITokenGroup(rawGroup)
 		tables := []APITokenRoute{apiTokenRoutes[group], apiTokenRoutesV2[group]}

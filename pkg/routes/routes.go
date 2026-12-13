@@ -498,8 +498,8 @@ func registerAPIRoutesV2(e *echo.Echo, a *echo.Group, noAuthRateLimit, refreshRa
 	// self-register via init()/RegisterAll.
 	a.GET("/ws", ws.UpgradeHandler, noAuthRateLimit)
 
-	// Fork: the same lease routes, for the web UI, whose client only speaks /api/v2.
-	registerLeaseRoutes(a)
+	// Fork: the same lease and work routes, for the web UI, whose client only speaks /api/v2.
+	registerAgentRoutes(a)
 
 	// Resources self-register via init(); RegisterAll runs them all + AutoPatch.
 	apiv2.RegisterAll(api)
@@ -511,8 +511,8 @@ func registerAPIRoutesV2(e *echo.Echo, a *echo.Group, noAuthRateLimit, refreshRa
 	apiv2.RegisterMCPInfo(api, m.ConnectionInfo)
 }
 
-// registerLeaseRoutes mounts the agent lease API (fork) on an authenticated group.
-func registerLeaseRoutes(a *echo.Group) {
+// registerAgentRoutes mounts the agent lease and work APIs (fork) on an authenticated group.
+func registerAgentRoutes(a *echo.Group) {
 	a.GET("/leases", apiv1.ListLeases)
 	a.POST("/leases", apiv1.AcquireLease)
 	a.POST("/leases/waiters", apiv1.AddLeaseWaiter)
@@ -520,6 +520,15 @@ func registerLeaseRoutes(a *echo.Group) {
 	a.POST("/leases/:id/renew", apiv1.RenewLease)
 	a.POST("/leases/:id/progress", apiv1.LeaseProgress)
 	a.DELETE("/leases/:id", apiv1.ReleaseLease)
+
+	a.GET("/work", apiv1.ListWork)
+	a.POST("/work", apiv1.CreateWork)
+	a.GET("/work/:ref", apiv1.GetWork)
+	a.POST("/work/:ref/claim", apiv1.ClaimWork)
+	a.POST("/work/:ref/note", apiv1.NoteWork)
+	a.POST("/work/:ref/pr", apiv1.AddWorkPR)
+	a.POST("/work/:ref/finish", apiv1.FinishWork)
+	a.POST("/work/:ref/unclaim", apiv1.UnclaimWork)
 }
 
 func registerAPIRoutes(a *echo.Group, noAuthRateLimit, refreshRateLimit echo.MiddlewareFunc) {
@@ -603,8 +612,9 @@ func registerAPIRoutes(a *echo.Group, noAuthRateLimit, refreshRateLimit echo.Mid
 	a.GET("/token/test", apiv1.TestToken)
 	a.POST("/token/test", apiv1.CheckToken)
 
-	// Fork: agent leases (contract: docs/leases.md, token permission group "leases").
-	registerLeaseRoutes(a)
+	// Fork: agent leases and work items (contracts: docs/leases.md, docs/work.md; token
+	// permission groups "leases" and "work").
+	registerAgentRoutes(a)
 	a.GET("/routes", models.GetAvailableAPIRoutesForToken)
 
 	// OAuth 2.0 authorize endpoint — requires authentication.

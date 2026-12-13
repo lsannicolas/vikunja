@@ -68,6 +68,11 @@ func TestAPITokenMethodMatching(t *testing.T) {
 			(path == "/api/v1/tasks" || path == "/api/v1/projects/:project/tasks") {
 			return true
 		}
+		// Fork: work.read_all covers the list and the item (docs/work.md).
+		if group == "work" && perm == "read_all" && method == "GET" &&
+			(path == "/api/v1/work" || path == "/api/v1/work/:ref") {
+			return true
+		}
 		return false
 	}
 

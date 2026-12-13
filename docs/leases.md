@@ -49,9 +49,12 @@ Token permissions (group `leases`): `read_all`, `create`, `renew`, `progress`, `
 - `lease_repos` holds a row only while its repo is held, so its plain unique index on `repo` is the invariant.
 - The board: the owner's project "Agent leases" (made on first use, kanban first) with buckets Waiting, Leased,
   Review and Done; Done is the view's done bucket. Each lease and waiter has a card, written in the same transaction.
-  Deleting a card by hand is harmless: the next call makes a new one. Dragging a card does not change its lease.
+  Deleting a card by hand is harmless: the next call makes a new one. Dragging a card does not change its lease, and
+  a task limit the owner puts on a column never blocks a lease: a card the column will not take stays where it is.
 - The web UI draws lease cards with `components/leases/LeaseCardFace.vue`; a click opens `LeaseSheet.vue`, where the
   owner can extend or release (the force-release override).
+- A lease with `work_item` set is a claim on a Work item (docs/work.md): its card is the item on the Work board, so
+  it has none here; renew, progress and DELETE work on it as on any lease.
 
 ## Fork changes to carry on an upstream rebase
 

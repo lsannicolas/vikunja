@@ -141,8 +141,9 @@ func TestAPITokenPermissionVersionParity(t *testing.T) {
 	t.Run("every permission covers one resource and at most one route per version", func(t *testing.T) {
 		for group, perms := range models.GetAPITokenRoutes() {
 			for perm := range perms {
-				// Two list endpoints share tasks.read_all by design.
-				if group == "tasks" && perm == "read_all" {
+				// Two list endpoints share tasks.read_all by design; the fork's work.read_all
+				// covers the list and the item (docs/work.md, TestWorkTokenPermission).
+				if (group == "tasks" || group == "work") && perm == "read_all" {
 					continue
 				}
 				got := authorized(group, perm)
