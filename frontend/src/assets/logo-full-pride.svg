@@ -1,22 +1,19 @@
 <svg xmlns="http://www.w3.org/2000/svg" role="img" viewBox="0 0 74 24" width="148" height="48" overflow="visible" preserveAspectRatio="xMinYMid meet">
   <title>Slate</title>
-  <!-- logo-full.svg for June (Logo.vue): the picked-up card in the six pride stripes. -->
-  <defs>
-    <linearGradient id="slate-wordmark-pride" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#e40303"/><stop offset=".1667" stop-color="#e40303"/>
-      <stop offset=".1667" stop-color="#ff8c00"/><stop offset=".3333" stop-color="#ff8c00"/>
-      <stop offset=".3333" stop-color="#ffed00"/><stop offset=".5" stop-color="#ffed00"/>
-      <stop offset=".5" stop-color="#008026"/><stop offset=".6667" stop-color="#008026"/>
-      <stop offset=".6667" stop-color="#24408e"/><stop offset=".8333" stop-color="#24408e"/>
-      <stop offset=".8333" stop-color="#732982"/><stop offset="1" stop-color="#732982"/>
-    </linearGradient>
-  </defs>
+  <!-- logo-full.svg for June (Logo.vue): the picked-up card in the six pride stripes. Each stripe is its own shape, cut to the
+       card's rounded corners, with no id: Logo is inlined twice on a page (top bar and sidebar), and a url(#id) fill would
+       paint from the first copy, which is hidden on a phone. -->
   <g fill="currentColor" fill-opacity=".5">
     <rect x="1.5" y="10.5" width="6" height="10.5" rx="1.5"/>
     <rect x="9" y="15" width="6" height="4.5" rx="1.5"/>
     <rect x="16.5" y="10.5" width="6" height="7.5" rx="1.5"/>
   </g>
-  <rect x="7.5" y="3" width="9" height="6" rx="1.875" fill="url(#slate-wordmark-pride)"/>
+  <path fill="#e40303" d="M7.717 4A1.875 1.875 0 0 1 9.375 3H14.625A1.875 1.875 0 0 1 16.283 4Z"/>
+  <path fill="#ff8c00" d="M7.717 4H16.283A1.875 1.875 0 0 1 16.5 4.875V5H7.5V4.875A1.875 1.875 0 0 1 7.717 4Z"/>
+  <rect fill="#ffed00" x="7.5" y="5" width="9" height="1"/>
+  <rect fill="#008026" x="7.5" y="6" width="9" height="1"/>
+  <path fill="#24408e" d="M7.5 7H16.5V7.125A1.875 1.875 0 0 1 16.283 8H7.717A1.875 1.875 0 0 1 7.5 7.125Z"/>
+  <path fill="#732982" d="M7.717 8H16.283A1.875 1.875 0 0 1 14.625 9H9.375A1.875 1.875 0 0 1 7.717 8Z"/>
   <text x="28" y="18" fill="currentColor" font-size="17" font-weight="700"
     font-family="ui-rounded, 'SF Pro Rounded', system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', sans-serif">Slate</text>
 </svg>
