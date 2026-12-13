@@ -323,6 +323,21 @@ function clearLapse() {
 	list-style: none;
 }
 
+// On a touch screen each PR link is its own 44 px target, stacked without overlap.
+@media (pointer: coarse) {
+	.work-claim__prs {
+		gap: 0;
+
+		a {
+			display: inline-flex;
+			align-items: center;
+			min-block-size: 44px;
+			padding-block: 0;
+			margin-block: 0;
+		}
+	}
+}
+
 .work-claim__merged {
 	display: block;
 	margin-block-start: 4px;
