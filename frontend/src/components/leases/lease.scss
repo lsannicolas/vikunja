@@ -250,6 +250,7 @@
 	}
 
 	&.is-disc {
+		flex: none; // a long title beside it must not squeeze the target
 		inline-size: var(--ctl);
 		padding: 0;
 		border-radius: 50%;
