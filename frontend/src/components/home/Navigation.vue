@@ -134,10 +134,7 @@
 			</nav>
 		</template>
 
-		<PoweredByLink
-			class="mbs-auto"
-			utm-medium="navigation"
-		/>
+		<PoweredByLink class="mbs-auto" />
 
 		<div
 			v-if="!isMobile"

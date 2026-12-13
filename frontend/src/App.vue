@@ -132,8 +132,6 @@ useColorScheme()
 useTimeTrackingFavicon()
 </script>
 
-<style src="@/styles/ui-base.css" />
-
 <style src="@/styles/tailwind.css" />
 
 <style lang="scss" src="@/styles/global.scss" />

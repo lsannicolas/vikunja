@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">
+  <!-- Slate's favicon while a timer runs: the favicon's glyph with a dot in its free bottom-right corner, in the kit's
+       dark danger colour (7.2:1 on the tile). The right column is one unit shorter here, so a dark row keeps the dot
+       apart from it; the dot and the grey are near the same lightness and would otherwise read as one bar. Whole units,
+       like favicon.svg. -->
+  <clipPath id="tile"><rect width="16" height="16" rx="3.5"/></clipPath>
+  <rect width="16" height="16" rx="3.5" fill="#0a0d13"/>
+  <g fill="#8f96a1">
+    <rect x="1" y="7" width="4" height="7" rx="1"/>
+    <rect x="6" y="10" width="4" height="3" rx="1"/>
+    <rect x="11" y="7" width="4" height="4" rx="1"/>
+  </g>
+  <rect x="5" y="2" width="6" height="4" rx="1.25" fill="#a18bf3"/>
+  <!-- clipped to the tile, so the outline stays the favicon's where the dot meets the corner -->
+  <circle cx="13" cy="14" r="2" fill="#f07a78" clip-path="url(#tile)"/>
+</svg>

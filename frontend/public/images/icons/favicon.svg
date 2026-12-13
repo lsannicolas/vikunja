@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">
+  <!-- Slate, simplified for 16 and 32 px: each column of cards merged into one bar, the picked-up card a plain chip.
+       Every edge is on a whole unit, so it is crisp at 16, 32 and 48 px. The dark tile reads on light and dark tab strips. -->
+  <rect width="16" height="16" rx="3.5" fill="#0a0d13"/>
+  <g fill="#8f96a1">
+    <rect x="1" y="7" width="4" height="7" rx="1"/>
+    <rect x="6" y="10" width="4" height="3" rx="1"/>
+    <rect x="11" y="7" width="4" height="5" rx="1"/>
+  </g>
+  <rect x="5" y="2" width="6" height="4" rx="1.25" fill="#a18bf3"/>
+</svg>

@@ -5,25 +5,25 @@ import {useTimeTracking} from '@/composables/useTimeTracking'
 import {getFullBaseUrl} from '@/helpers/getFullBaseUrl'
 
 const TRACKING_FAVICON = `${getFullBaseUrl()}images/icons/favicon-tracking-32x32.png`
+const TRACKING_FAVICON_SVG = `${getFullBaseUrl()}images/icons/favicon-tracking.svg`
 
-function getFaviconLink(): HTMLLinkElement | null {
-	return document.querySelector<HTMLLinkElement>('link[rel="icon"]')
-}
-
-// Swaps in a favicon with a small red dot in the lower left corner while a timer
+// Swaps in a favicon with a small red dot in the lower right corner while a timer
 // is running, so an active time tracking session is visible even when the tab
-// isn't focused.
+// isn't focused. Fork: index.html has an SVG icon link beside the ICO one, and
+// browsers show the SVG, so each link swaps to its own tracking twin.
 export const useTimeTrackingFavicon = createSharedComposable(() => {
 	const {hasActiveTimer} = useTimeTracking()
 
-	const originalHref = getFaviconLink()?.getAttribute('href') ?? '/favicon.ico'
+	const links = [...document.querySelectorAll<HTMLLinkElement>('link[rel="icon"]')].map(link => ({
+		link,
+		href: link.getAttribute('href') ?? '/favicon.ico',
+	}))
 
 	function update(active: boolean) {
-		const link = getFaviconLink()
-		if (link === null) {
-			return
+		for (const {link, href} of links) {
+			const tracking = link.type === 'image/svg+xml' ? TRACKING_FAVICON_SVG : TRACKING_FAVICON
+			link.href = active ? tracking : href
 		}
-		link.href = active ? TRACKING_FAVICON : originalHref
 	}
 
 	watch(hasActiveTimer, update, {flush: 'post'})

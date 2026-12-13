@@ -1,37 +1,24 @@
 // Fork (lsannicolas/vikunja): the house look, Lively, from lsannicolas/ui-kit.
-// ui-base.css is ui-kit's base.css, vendored byte for byte (App.vue loads it first). This file maps Vikunja's own
+// ui-base.css is ui-kit's base.css, vendored byte for byte. global.scss imports it after Vikunja's own tokens, whose
+// --border, --danger and --info would otherwise replace the kit's, and this file after it. This file maps Vikunja's own
 // tokens onto it and restyles the few surfaces whose colours are not tokens. Everything the fork changes about how
-// Vikunja looks lives here, so an upstream rebase only has to carry this file and its one import.
+// Vikunja looks lives here, so an upstream rebase only has to carry this file and its one import, plus two lines in
+// GanttRowBars.vue and Attachments.vue that read --primary-invert where upstream writes white.
 
-// Vikunja switches themes with html.dark / html.light (its own setting, "auto" by default), not the media query
-// base.css listens to, so the two palettes are pinned to those classes. Values are base.css's.
+// Every colour is base.css's: <html data-app="slate"> picks Slate's identity there, and useColorScheme.ts sets
+// data-ui-scheme beside Vikunja's own html.dark / html.light. Vikunja builds its tints from the accent's hsl parts,
+// which CSS cannot take apart, so those alone are written here.
 :root.dark {
-	--bg: #0a0d13; --fg: #e8eef5; --panel: #13161c; --border: #3b3e44; --accent: #ff6f7d; --accent-ink: #0b0b0b;
-	--accent-2: #e8a43c; --ok: #4cc38a; --warn: #e0b050; --danger: #f07a78; --info: #5ea3f2; --ink: rgb(0 0 0 / .35);
-	--aura-cap: 30%; --aura-cap-b: 20%;
-	--glass-ink: rgb(40 40 44); --glass-a: 58%; --glass-dense-a: 80%; --lens: rgb(255 255 255 / .16); --lens-soft: rgb(255 255 255 / .12);
-	--glass-rim: inset 0 1px 0 rgb(255 255 255 / .30), inset 0 0 0 1px rgb(255 255 255 / .08);
-	--tb-rim-top: rgb(255 255 255 / .42); --tb-rim: rgb(255 255 255 / .08); --tb-fg: #f5f5f7;
-	color-scheme: dark;
-
-	// #ff6f7d as Vikunja's hsl parts (it builds tints from them)
-	--primary-h: 354deg; --primary-s: 100%; --primary-l: 72%;
+	// #c5baff, Slate's dark accent
+	--primary-h: 249.6deg; --primary-s: 100%; --primary-l: 86.5%;
 }
 
 :root.light {
-	--bg: #eef1f7; --fg: #141a26; --panel: #f8f9fc; --border: #c8ceda; --accent: #c92a45; --accent-ink: #ffffff;
-	--accent-2: #b06a12; --ok: #1b6f48; --warn: #825b00; --danger: #b3302e; --info: #1f5fb8; --ink: rgb(20 26 38 / .16);
-	--aura-cap: 20%; --aura-cap-b: 13%;
-	--glass-ink: rgb(250 250 252); --glass-a: 66%; --glass-dense-a: 86%; --lens: rgb(0 0 0 / .11); --lens-soft: rgb(0 0 0 / .06);
-	--glass-rim: inset 0 1px 0 rgb(255 255 255 / 1), inset 0 0 0 1px rgb(0 0 0 / .07);
-	--tb-rim-top: rgb(255 255 255 / 1); --tb-rim: rgb(0 0 0 / .07); --tb-fg: #1c1c1e;
-	color-scheme: light;
-
-	// #c92a45
-	--primary-h: 350deg; --primary-s: 65%; --primary-l: 48%;
+	// #5528a9, Slate's light accent
+	--primary-h: 260.9deg; --primary-s: 61.7%; --primary-l: 41%;
 }
 
-// Vikunja's tokens, in the house's terms. Both themes: everything below is mixed from the palette above.
+// Vikunja's tokens, in the house's terms. Both themes: everything below is mixed from base.css's palette.
 :root:is(.dark, .light) {
 	--site-background: transparent;
 	--scheme-main: var(--card-2);
@@ -57,11 +44,13 @@
 	--input-placeholder-color: var(--faint);
 	--link: var(--accent);
 	--link-hover: color-mix(in srgb, var(--accent) 80%, var(--fg));
+	// Words on --primary (tags, the picked day, plain Gantt bars, the drop hint): #fff is 1.8:1 on the dark accent.
+	--primary-invert: var(--accent-ink);
 	--success: var(--ok);
 	--success-text: var(--ok);
 	--danger-text: var(--danger);
 	--warning: var(--warn);
-	--switch-view-color: var(--accent);
+	--switch-view-color: var(--fg);
 	--switch-view-active-background: var(--lens);
 	--logo-text-color: var(--fg);
 	--shadow-xs: var(--shadow-1);
@@ -178,7 +167,8 @@ html:root {
 		}
 	}
 
-	// View switcher: one capsule, the chosen view in the lens.
+	// View switcher: one capsule, the chosen view in the lens with its words in the text colour, as the kit's .ui-seg
+	// (accent words on the lens over the capsule fall under 4.5:1).
 	.switch-view {
 		background: var(--lens-soft);
 		border-radius: var(--round);
@@ -203,7 +193,7 @@ html:root {
 
 			&.is-active {
 				background: var(--lens);
-				color: var(--accent);
+				color: var(--fg);
 				box-shadow: none;
 				font-weight: 600;
 			}
@@ -282,5 +272,27 @@ html:root {
 	html:root .kanban .bucket:not(.new-bucket) {
 		inline-size: calc(100vw - 48px);
 		max-inline-size: 360px;
+	}
+}
+
+// Slate shows none of Vikunja's mascot art (NOTICE): not the llama under the login form (nor the room kept for it) or
+// on an empty overview, nor the night-sky llama behind the offline message, whose words then take the text colour.
+html:root {
+	.no-auth-wrapper {
+		background-image: none;
+		padding-block-end: var(--sp-6);
+	}
+
+	.llama-cool {
+		display: none;
+	}
+
+	.app.offline {
+		background-image: none;
+	}
+
+	.offline-message,
+	.offline-message .title {
+		color: var(--fg);
 	}
 }

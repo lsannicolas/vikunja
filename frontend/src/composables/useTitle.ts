@@ -2,6 +2,8 @@ import {computed, toValue, type MaybeRef, type MaybeRefOrGetter} from 'vue'
 
 import {useTitle as useTitleVueUse, type UseTitleOptions, type ReadonlyRefOrGetter} from '@vueuse/core'
 
+import {APP_NAME} from '@/branding'
+
 export function useTitle(
 	newTitle:
 		| ReadonlyRefOrGetter<string | null | undefined>
@@ -13,8 +15,8 @@ export function useTitle(
 
 	const completeTitle = computed(() =>
 		(typeof pageTitle.value === 'undefined' || pageTitle.value === '')
-			? 'Vikunja'
-			: `${pageTitle.value} | Vikunja`,
+			? APP_NAME
+			: `${pageTitle.value} | ${APP_NAME}`,
 	)
 
 	return useTitleVueUse(completeTitle, options)
