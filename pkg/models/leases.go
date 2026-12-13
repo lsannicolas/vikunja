@@ -208,8 +208,25 @@ func validateLeaseRequest(r *LeaseRequest, waiter bool) error {
 	if len(r.Repos) == 0 {
 		return leaseInvalid("repos must not be empty")
 	}
+	if err := validateRepos(r.Repos); err != nil {
+		return err
+	}
+	if !leaseSweepName.MatchString(string(r.Sweep)) {
+		return leaseInvalid("sweep must be a short name (letters, digits, . _ / -)")
+	}
+	if r.ThreadURL != "" && !isHTTPURL(r.ThreadURL) {
+		return leaseInvalid("thread_url must be an http(s) URL")
+	}
+	if waiter {
+		return nil
+	}
+	return validateTTL(&r.TTLMinutes)
+}
+
+// validateRepos refuses names that are not bare GitHub repository names, and names listed twice.
+func validateRepos(repos []string) error {
 	seen := map[string]bool{}
-	for _, repo := range r.Repos {
+	for _, repo := range repos {
 		if !leaseRepoName.MatchString(repo) {
 			return leaseInvalid("repo %q is not a bare GitHub repository name", repo)
 		}
@@ -218,19 +235,12 @@ func validateLeaseRequest(r *LeaseRequest, waiter bool) error {
 		}
 		seen[repo] = true
 	}
-	if !leaseSweepName.MatchString(string(r.Sweep)) {
-		return leaseInvalid("sweep must be a short name (letters, digits, . _ / -)")
-	}
-	if r.ThreadURL != "" {
-		u, err := url.Parse(r.ThreadURL)
-		if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
-			return leaseInvalid("thread_url must be an http(s) URL")
-		}
-	}
-	if waiter {
-		return nil
-	}
-	return validateTTL(&r.TTLMinutes)
+	return nil
+}
+
+func isHTTPURL(raw string) bool {
+	u, err := url.Parse(raw)
+	return err == nil && (u.Scheme == "https" || u.Scheme == "http") && u.Host != ""
 }
 
 func validateTTL(ttl *int) error {
@@ -350,24 +360,9 @@ func AcquireLease(ctx context.Context, a *user.User, r *LeaseRequest) (lease *Le
 		return nil, err
 	}
 	err = leaseTx(ctx, a, func(s *xorm.Session, owner *user.User) error {
-		held := []*LeaseRepo{}
-		if err := s.In("repo", r.Repos).OrderBy("repo").Find(&held); err != nil {
+		if err := checkReposFree(s, r.Repos); err != nil {
 			return err
 		}
-		if len(held) > 0 {
-			conflict := &ErrLeaseConflict{}
-			for _, h := range held {
-				other := &Lease{}
-				if _, err := s.ID(h.LeaseID).Get(other); err != nil {
-					return err
-				}
-				conflict.Conflicts = append(conflict.Conflicts, LeaseConflict{
-					Repo: h.Repo, LeaseID: other.ID, Holder: other.Holder, Title: other.Title, ExpiresAt: other.ExpiresAt,
-				})
-			}
-			return conflict
-		}
-
 		lease = &Lease{
 			OwnerID:   owner.ID,
 			Holder:    r.Holder,
@@ -376,22 +371,61 @@ func AcquireLease(ctx context.Context, a *user.User, r *LeaseRequest) (lease *Le
 			Sweep:     r.Sweep,
 			ThreadURL: r.ThreadURL,
 			State:     LeaseStateActive,
-			ExpiresAt: time.Now().Add(time.Duration(r.TTLMinutes) * time.Minute).UTC().Truncate(time.Second),
+			ExpiresAt: leaseEnd(r.TTLMinutes),
 		}
-		if _, err := s.Insert(lease); err != nil {
-			return err
-		}
-		for _, repo := range r.Repos {
-			if _, err := s.Insert(&LeaseRepo{Repo: repo, LeaseID: lease.ID}); err != nil {
-				return err
-			}
-		}
-		if err := addLeaseEvent(s, lease.ID, "acquired", "", 0, 0); err != nil {
-			return err
-		}
-		return syncLeaseCard(s, lease)
+		return takeLease(s, lease, r.Repos)
 	})
 	return lease, err
+}
+
+func leaseEnd(ttlMinutes int) time.Time {
+	return time.Now().Add(time.Duration(ttlMinutes) * time.Minute).UTC().Truncate(time.Second)
+}
+
+// checkReposFree returns an *ErrLeaseConflict naming each of the repos another lease holds.
+func checkReposFree(s *xorm.Session, repos []string) error {
+	if len(repos) == 0 {
+		return nil
+	}
+	held := []*LeaseRepo{}
+	if err := s.In("repo", repos).OrderBy("repo").Find(&held); err != nil {
+		return err
+	}
+	if len(held) == 0 {
+		return nil
+	}
+	conflict := &ErrLeaseConflict{}
+	for _, h := range held {
+		other := &Lease{}
+		if _, err := s.ID(h.LeaseID).Get(other); err != nil {
+			return err
+		}
+		conflict.Conflicts = append(conflict.Conflicts, LeaseConflict{
+			Repo:      h.Repo,
+			LeaseID:   other.ID,
+			Holder:    other.Holder,
+			Title:     other.Title,
+			ExpiresAt: other.ExpiresAt,
+		})
+	}
+	return conflict
+}
+
+// takeLease writes a new lease and holds its keys. A racing acquire that took a key first fails the
+// unique index, and leaseTx retries.
+func takeLease(s *xorm.Session, l *Lease, keys []string) error {
+	if _, err := s.Insert(l); err != nil {
+		return err
+	}
+	for _, key := range keys {
+		if _, err := s.Insert(&LeaseRepo{Repo: key, LeaseID: l.ID}); err != nil {
+			return err
+		}
+	}
+	if err := addLeaseEvent(s, l.ID, "acquired", "", 0, 0); err != nil {
+		return err
+	}
+	return syncLeaseCard(s, l)
 }
 
 // getOwnedLease loads a lease of this owner; someone else's lease is reported as missing.
@@ -422,7 +456,7 @@ func RenewLease(ctx context.Context, a *user.User, id int64, ttl int) (lease *Le
 		if !isHeld(l) {
 			return ErrLeaseGone
 		}
-		l.ExpiresAt = time.Now().Add(time.Duration(ttl) * time.Minute).UTC().Truncate(time.Second)
+		l.ExpiresAt = leaseEnd(ttl)
 		if _, err := s.ID(l.ID).Cols("expires_at").Update(l); err != nil {
 			return err
 		}
@@ -498,18 +532,23 @@ func ReleaseLease(ctx context.Context, a *user.User, id int64, state string) err
 		if state == LeaseStateReleased {
 			return endLease(s, l, LeaseStateReleased, time.Now())
 		}
-		if l.State == LeaseStateReview {
-			return nil
-		}
-		l.State = LeaseStateReview
-		if _, err := s.ID(l.ID).Cols("state").Update(l); err != nil {
-			return err
-		}
-		if err := addLeaseEvent(s, l.ID, LeaseStateReview, "", l.PrsDone, l.PrsTotal); err != nil {
-			return err
-		}
-		return syncLeaseCard(s, l)
+		return reviewLease(s, l)
 	})
+}
+
+// reviewLease parks a held lease in review; its repos stay held until it is released.
+func reviewLease(s *xorm.Session, l *Lease) error {
+	if l.State == LeaseStateReview {
+		return nil
+	}
+	l.State = LeaseStateReview
+	if _, err := s.ID(l.ID).Cols("state").Update(l); err != nil {
+		return err
+	}
+	if err := addLeaseEvent(s, l.ID, LeaseStateReview, "", l.PrsDone, l.PrsTotal); err != nil {
+		return err
+	}
+	return syncLeaseCard(s, l)
 }
 
 // LeaseList is the answer of GET /leases: leases, or waiters for state=waiting.
@@ -624,10 +663,12 @@ func RemoveLeaseWaiter(ctx context.Context, a *user.User, id int64) error {
 
 // ---- the board ----
 
+// leaseBoard is a project the agent APIs keep.
 type leaseBoard struct {
 	projectID int64
 	viewID    int64
-	buckets   map[string]int64
+	buckets   map[string]int64 // the columns the API needs, by title
+	titles    map[int64]string // every column of the view, the owner's own included
 }
 
 // getLeaseBoard finds or makes the owner's "Agent leases" project with its four columns.
@@ -643,8 +684,14 @@ func getLeaseBoard(s *xorm.Session, owner *user.User) (*leaseBoard, error) {
 			return nil, err
 		}
 	}
+	return ensureBoard(s, owner, p, leaseBucketTitles)
+}
+
+// ensureBoard finds or makes p's kanban view, first among its views, with the columns in order. The first column
+// is the view's default bucket, the last its done bucket.
+func ensureBoard(s *xorm.Session, owner *user.User, p *Project, columns []string) (*leaseBoard, error) {
 	view := &ProjectView{}
-	has, err = s.Where("project_id = ? AND view_kind = ?", p.ID, ProjectViewKindKanban).OrderBy("position, id").Get(view)
+	has, err := s.Where("project_id = ? AND view_kind = ?", p.ID, ProjectViewKindKanban).OrderBy("position, id").Get(view)
 	if err != nil {
 		return nil, err
 	}
@@ -661,29 +708,52 @@ func getLeaseBoard(s *xorm.Session, owner *user.User) (*leaseBoard, error) {
 			return nil, err
 		}
 	}
-	b := &leaseBoard{projectID: p.ID, viewID: view.ID, buckets: map[string]int64{}}
-	for i, title := range leaseBucketTitles {
-		bucket := &Bucket{}
-		has, err := s.Where("project_view_id = ? AND title = ?", view.ID, title).OrderBy("id").Get(bucket)
-		if err != nil {
+	b := &leaseBoard{projectID: p.ID, viewID: view.ID, buckets: map[string]int64{}, titles: map[int64]string{}}
+	existing := []*Bucket{}
+	if err := s.Where("project_view_id = ?", view.ID).OrderBy("id").Find(&existing); err != nil {
+		return nil, err
+	}
+	for _, bucket := range existing {
+		b.titles[bucket.ID] = bucket.Title
+		if _, has := b.buckets[bucket.Title]; !has {
+			b.buckets[bucket.Title] = bucket.ID
+		}
+	}
+	for i, title := range columns {
+		if _, has := b.buckets[title]; has {
+			continue
+		}
+		bucket := &Bucket{Title: title, ProjectViewID: view.ID, Position: float64((i + 1) * 100)}
+		if _, err := s.Insert(bucket); err != nil {
 			return nil, err
 		}
-		if !has {
-			bucket = &Bucket{Title: title, ProjectViewID: view.ID, Position: float64((i + 1) * 100)}
-			if _, err := s.Insert(bucket); err != nil {
-				return nil, err
-			}
-		}
 		b.buckets[title] = bucket.ID
+		b.titles[bucket.ID] = title
 	}
-	if view.DoneBucketID != b.buckets[leaseBucketDone] || view.DefaultBucketID != b.buckets[leaseBucketWaiting] {
-		view.DoneBucketID = b.buckets[leaseBucketDone]
-		view.DefaultBucketID = b.buckets[leaseBucketWaiting]
+	first, last := b.buckets[columns[0]], b.buckets[columns[len(columns)-1]]
+	if view.DoneBucketID != last || view.DefaultBucketID != first {
+		view.DoneBucketID = last
+		view.DefaultBucketID = first
 		if _, err := s.ID(view.ID).Cols("done_bucket_id", "default_bucket_id").Update(view); err != nil {
 			return nil, err
 		}
 	}
 	return b, nil
+}
+
+// columnOf is the title of the column the task is in ("" when it is on none of this board's columns).
+func (b *leaseBoard) columnOf(s *xorm.Session, taskID int64) (string, error) {
+	tb := &TaskBucket{}
+	has, err := s.Where("task_id = ? AND project_view_id = ?", taskID, b.viewID).Get(tb)
+	if err != nil || !has {
+		return "", err
+	}
+	return b.titles[tb.BucketID], nil
+}
+
+func (b *leaseBoard) move(s *xorm.Session, owner *user.User, taskID int64, column string) error {
+	move := &TaskBucket{TaskID: taskID, ProjectViewID: b.viewID, BucketID: b.buckets[column], ProjectID: b.projectID}
+	return move.Update(s, owner)
 }
 
 func (b *leaseBoard) createCard(s *xorm.Session, owner *user.User, title, description, bucket string, due time.Time) (int64, error) {
@@ -745,8 +815,7 @@ func syncLeaseCard(s *xorm.Session, l *Lease) error {
 	if _, err := s.ID(l.TaskID).Cols("title", "description", "due_date", "percent_done").Update(card); err != nil {
 		return err
 	}
-	move := &TaskBucket{TaskID: l.TaskID, ProjectViewID: board.viewID, BucketID: board.buckets[bucket], ProjectID: board.projectID}
-	return move.Update(s, owner)
+	return board.move(s, owner, l.TaskID, bucket)
 }
 
 func repoTags(repos []string) string {
