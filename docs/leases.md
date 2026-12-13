@@ -1,7 +1,7 @@
 # Agent leases (fork of go-vikunja/vikunja)
 
 This fork (`lsannicolas/vikunja`) adds agent leases and the home look (`lsannicolas/ui-kit`) to Vikunja.
-It runs as the owner's board at board.lsan.dev.
+It runs as Slate, the owner's board, at slate.lsan.dev (NOTICE).
 
 ## Contract
 
@@ -62,9 +62,22 @@ Backend: `pkg/migration/20261212120000.go`, `pkg/models/leases.go` (+ test), `pk
 `pkg/webtests/leases_test.go`, `pkg/db/fixtures/lease*.yml`, and small hunks in `pkg/models/models.go`,
 `pkg/models/setup_tests.go`, `pkg/models/api_routes.go` and `pkg/routes/routes.go`.
 
-Frontend: `src/styles/ui-base.css` (ui-kit `base.css`, vendored byte for byte), `src/styles/house.scss` (every
-restyle), `src/client/queries/leases.ts`, `src/components/leases/`, and small hunks in `App.vue`, `global.scss`,
-`common-imports.scss` (system fonts, corners) and `KanbanCard.vue`.
+Frontend: `src/styles/ui-base.css` (ui-kit `base.css` from v0.3.0, vendored byte for byte; `global.scss` imports it
+after Vikunja's own tokens, so the kit's `--border`, `--danger` and `--info` win, and before `house.scss`),
+`src/styles/house.scss` (every restyle; it names no colour: `index.html` puts `data-app="slate"` on `<html>`, so every
+colour is Slate's identity in `base.css`, and `useColorScheme.ts` sets `data-ui-scheme` beside Vikunja's
+`html.dark`/`html.light` and points the theme colour at the page's `--bg`; only Vikunja's `--primary-h/s/l`, the
+accent's hsl parts, are written out), `src/client/queries/leases.ts`, `src/components/leases/`, and small hunks in
+`App.vue`, `global.scss`, `common-imports.scss` (system fonts, corners) and `KanbanCard.vue`.
+
+The Slate name and marks (NOTICE): `src/branding.ts` (the name, the source and licence links), the wordmark and mark in
+`src/assets/logo-full.svg`, `logo-full-pride.svg` and `logo.svg`, `public/favicon.ico` and every file in
+`public/images/icons/` (Slate's at the old names and sizes, plus `favicon.svg`, `favicon-tracking.svg`, `slate.svg` and
+`slate-maskable.svg`), the PWA manifest in `vite.config.ts`, `index.html` (title, theme colours, icon links), the
+colophon in `PoweredByLink.vue`, the legal notices in `About.vue`, and hunks in `useTitle.ts`, `setTitle.ts`,
+`Logo.vue`, `useTimeTrackingFavicon.ts` (the ICO and SVG links each swap), `Navigation.vue`, `ContentLinkShare.vue`,
+`en.json` (Slate in the strings seen in normal use; migration, desktop, connector and error strings still say Vikunja)
+and the tests that assert those strings.
 
 No external requests by default: no web fonts; Unsplash backgrounds are off upstream's default
 (`backgrounds.providers.unsplash.enabled: false`) and this version has no update check; the license check only calls
