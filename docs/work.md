@@ -56,6 +56,8 @@ Refs and lists
   must be in the owner's Work project, or it is a 404.
 - `state` takes the column names in any case and defaults to `ready`; anything else is a 400. A list is ordered by
   priority, high first, then oldest first. `done` lists the newest 100.
+- `work.read_all` reads every column, Inbox included, so the agents' token sees drafts in full: Inbox keeps an item
+  from being claimed, not from being read.
 
 Creating
 

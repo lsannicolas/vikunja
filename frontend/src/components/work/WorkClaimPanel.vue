@@ -135,7 +135,7 @@ const renewed = computed(() => claim.value ? renewedAgo(claim.value, now.value) 
 
 const label = computed(() => {
 	if (claim.value) return claim.value.state === 'review' ? 'Claimed · watching deploy' : 'Claimed'
-	if (item.value?.bucket === 'inbox') return 'Inbox · agents do not see it yet'
+	if (item.value?.bucket === 'inbox') return 'Inbox · agents cannot claim it yet'
 	if (item.value?.bucket === 'ready') return 'Ready · an agent may claim it'
 	if (item.value?.bucket === 'done') return 'Done'
 	return 'Not claimed'
