@@ -81,6 +81,8 @@ func GetTables() []interface{} {
 		&LeaseRepo{},
 		&LeaseEvent{},
 		&LeaseWaiter{},
+		&AgentSession{},
+		&SessionHandoff{},
 	}
 }
 

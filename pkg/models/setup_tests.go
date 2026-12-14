@@ -90,6 +90,8 @@ func SetupTests() {
 		"lease_repos",
 		"lease_events",
 		"lease_waiters",
+		"agent_sessions",
+		"session_handoffs",
 	)
 	if err != nil {
 		log.Fatal(err)

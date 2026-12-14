@@ -278,7 +278,9 @@ func CollectRoutesForAPITokenUsage(route echo.RouteInfo, requiresJWT bool) {
 		}
 		ensureAPITokenRoutesGroup(table, gp.group)
 		rd := &RouteDetail{Path: route.Path, Method: route.Method}
-		table[gp.group][gp.perm] = rd
+		if _, exists := table[gp.group][gp.perm]; !exists {
+			table[gp.group][gp.perm] = rd
+		}
 		if gp == agentWorkCreate {
 			table[gp.group][WorkCreateReadyPermission] = rd
 		}
@@ -372,8 +374,16 @@ var agentTokenPermissions = map[string]agentPermission{
 	"POST /api/v1/leases/:id/progress":   {"leases", "progress"},
 	"DELETE /api/v1/leases/:id":          {"leases", "delete"},
 	"POST /api/v1/leases/waiters":        {"leases", "waiters_create"},
-	"DELETE /api/v1/leases/waiters/:id":  {"leases", "waiters_delete"},
-	"GET /api/v1/work":                   {"work", "read_all"},
+	"DELETE /api/v1/leases/waiters/:id":              {"leases", "waiters_delete"},
+	"GET /api/v1/sessions":                           {"leases", "read_all"},
+	"POST /api/v1/sessions":                          {"leases", "create"},
+	"GET /api/v1/sessions/:id":                       {"leases", "read_all"},
+	"PATCH /api/v1/sessions/:id":                     {"leases", "renew"},
+	"DELETE /api/v1/sessions/:id":                    {"leases", "delete"},
+	"GET /api/v1/sessions/:id/handoffs":              {"leases", "read_all"},
+	"POST /api/v1/sessions/:id/handoffs":             {"leases", "progress"},
+	"PATCH /api/v1/sessions/:id/handoffs/:handoffId": {"leases", "progress"},
+	"GET /api/v1/work":                               {"work", "read_all"},
 	"GET /api/v1/work/:ref":              {"work", "read_all"},
 	"POST /api/v1/work":                  agentWorkCreate,
 	"POST /api/v1/work/:ref/claim":       {"work", "claim"},
