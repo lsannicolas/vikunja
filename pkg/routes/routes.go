@@ -521,6 +521,15 @@ func registerAgentRoutes(a *echo.Group) {
 	a.POST("/leases/:id/progress", apiv1.LeaseProgress)
 	a.DELETE("/leases/:id", apiv1.ReleaseLease)
 
+	a.GET("/sessions", apiv1.ListSessions)
+	a.POST("/sessions", apiv1.StartSession)
+	a.GET("/sessions/:id", apiv1.GetSession)
+	a.PATCH("/sessions/:id", apiv1.UpdateSession)
+	a.DELETE("/sessions/:id", apiv1.EndSession)
+	a.GET("/sessions/:id/handoffs", apiv1.ListSessionHandoffs)
+	a.POST("/sessions/:id/handoffs", apiv1.CreateSessionHandoff)
+	a.PATCH("/sessions/:id/handoffs/:handoffId", apiv1.ResolveSessionHandoff)
+
 	a.GET("/work", apiv1.ListWork)
 	a.POST("/work", apiv1.CreateWork)
 	a.GET("/work/:ref", apiv1.GetWork)
