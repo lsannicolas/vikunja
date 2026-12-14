@@ -36,7 +36,7 @@ func sessionFail(c *echo.Context, err error) error {
 	switch {
 	case errors.As(err, &openHandoffs):
 		return c.JSON(http.StatusConflict, openHandoffs)
-	case errors.Is(err, models.ErrSessionNotFound), errors.Is(err, models.ErrHandoffNotFound):
+	case errors.Is(err, models.ErrAgentSessionNotFound), errors.Is(err, models.ErrHandoffNotFound):
 		return c.JSON(http.StatusNotFound, leaseError{err.Error()})
 	case errors.Is(err, models.ErrSessionGone):
 		return c.JSON(http.StatusGone, leaseError{err.Error()})
@@ -96,7 +96,7 @@ func GetSession(c *echo.Context) error {
 	if err != nil {
 		return err
 	}
-	id, err := paramID(c, "id", models.ErrSessionNotFound)
+	id, err := paramID(c, "id", models.ErrAgentSessionNotFound)
 	if err != nil {
 		return sessionFail(c, err)
 	}
@@ -113,7 +113,7 @@ func UpdateSession(c *echo.Context) error {
 	if err != nil {
 		return err
 	}
-	id, err := paramID(c, "id", models.ErrSessionNotFound)
+	id, err := paramID(c, "id", models.ErrAgentSessionNotFound)
 	if err != nil {
 		return sessionFail(c, err)
 	}
@@ -134,7 +134,7 @@ func EndSession(c *echo.Context) error {
 	if err != nil {
 		return err
 	}
-	id, err := paramID(c, "id", models.ErrSessionNotFound)
+	id, err := paramID(c, "id", models.ErrAgentSessionNotFound)
 	if err != nil {
 		return sessionFail(c, err)
 	}
@@ -151,7 +151,7 @@ func CreateSessionHandoff(c *echo.Context) error {
 	if err != nil {
 		return err
 	}
-	id, err := paramID(c, "id", models.ErrSessionNotFound)
+	id, err := paramID(c, "id", models.ErrAgentSessionNotFound)
 	if err != nil {
 		return sessionFail(c, err)
 	}
@@ -172,7 +172,7 @@ func ListSessionHandoffs(c *echo.Context) error {
 	if err != nil {
 		return err
 	}
-	id, err := paramID(c, "id", models.ErrSessionNotFound)
+	id, err := paramID(c, "id", models.ErrAgentSessionNotFound)
 	if err != nil {
 		return sessionFail(c, err)
 	}
@@ -189,7 +189,7 @@ func ResolveSessionHandoff(c *echo.Context) error {
 	if err != nil {
 		return err
 	}
-	id, err := paramID(c, "id", models.ErrSessionNotFound)
+	id, err := paramID(c, "id", models.ErrAgentSessionNotFound)
 	if err != nil {
 		return sessionFail(c, err)
 	}
