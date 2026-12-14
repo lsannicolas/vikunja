@@ -154,9 +154,9 @@ func (e *ErrSessionOpenHandoffs) Error() string {
 }
 
 var (
-	ErrSessionNotFound = errors.New("session not found")
-	ErrSessionGone     = errors.New("session already ended or lapsed")
-	ErrHandoffNotFound = errors.New("handoff not found")
+	ErrAgentSessionNotFound = errors.New("session not found")
+	ErrSessionGone          = errors.New("session already ended or lapsed")
+	ErrHandoffNotFound      = errors.New("handoff not found")
 )
 
 // NormalizeSessionPath canonicalizes a repo-relative path or prefix.
@@ -397,7 +397,7 @@ func GetAgentSession(ctx context.Context, a *user.User, id int64) (*AgentSession
 			return err
 		}
 		if !has {
-			return ErrSessionNotFound
+			return ErrAgentSessionNotFound
 		}
 		handoffs, err := loadSessionHandoffs(s, sess.ID, "")
 		if err != nil {
@@ -494,7 +494,7 @@ func UpdateAgentSession(ctx context.Context, a *user.User, id int64, u *AgentSes
 			return err
 		}
 		if !has {
-			return ErrSessionNotFound
+			return ErrAgentSessionNotFound
 		}
 		if sess.State != AgentSessionStateActive {
 			return ErrSessionGone
@@ -558,7 +558,7 @@ func EndAgentSession(ctx context.Context, a *user.User, id int64, force bool) er
 			return err
 		}
 		if !has {
-			return ErrSessionNotFound
+			return ErrAgentSessionNotFound
 		}
 		if sess.State != AgentSessionStateActive {
 			return nil
@@ -617,7 +617,7 @@ func CreateSessionHandoff(ctx context.Context, a *user.User, sessionID int64, r 
 			return err
 		}
 		if !has {
-			return ErrSessionNotFound
+			return ErrAgentSessionNotFound
 		}
 		if sess.State != AgentSessionStateActive {
 			return ErrSessionGone
@@ -657,7 +657,7 @@ func ListSessionHandoffs(ctx context.Context, a *user.User, sessionID int64, sta
 			return err
 		}
 		if !has {
-			return ErrSessionNotFound
+			return ErrAgentSessionNotFound
 		}
 		list, err := loadSessionHandoffs(s, sess.ID, status)
 		if err != nil {
@@ -688,7 +688,7 @@ func ResolveSessionHandoff(ctx context.Context, a *user.User, sessionID, handoff
 			return err
 		}
 		if !has {
-			return ErrSessionNotFound
+			return ErrAgentSessionNotFound
 		}
 		h := &SessionHandoff{}
 		ok, err := s.Where("id = ? AND session_id = ?", handoffID, sess.ID).Get(h)
