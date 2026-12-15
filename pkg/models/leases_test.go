@@ -224,8 +224,9 @@ func TestLeaseRenewProgressReview(t *testing.T) {
 
 	require.NoError(t, ReleaseLease(ctx, leaseUser, l.ID, LeaseStateReview))
 	assert.Equal(t, "Review", cardBucket(t, l.TaskID))
-	_, err = acquire(t, "other", "nexus")
-	assert.Equal(t, []string{"nexus"}, conflictRepos(t, err), "repos stay held in review")
+	other, err := acquire(t, "other", "nexus")
+	require.NoError(t, err, "review releases repository locks so other agents are not blocked")
+	require.NoError(t, ReleaseLease(ctx, leaseUser, other.ID, ""))
 
 	require.NoError(t, ReleaseLease(ctx, leaseUser, l.ID, ""))
 	assert.Equal(t, "Done", cardBucket(t, l.TaskID))
@@ -235,9 +236,16 @@ func TestLeaseRenewProgressReview(t *testing.T) {
 
 	list, err := ListLeases(ctx, leaseUser, "done")
 	require.NoError(t, err)
-	require.Len(t, list.Leases, 1)
+	require.Len(t, list.Leases, 2)
+	var first *Lease
+	for _, item := range list.Leases {
+		if item.ID == l.ID {
+			first = item
+		}
+	}
+	require.NotNil(t, first)
 	kinds := []string{}
-	for _, e := range list.Leases[0].Events {
+	for _, e := range first.Events {
 		kinds = append(kinds, e.Kind)
 	}
 	assert.Equal(t, []string{"acquired", "renewed", "progress", "review", "released"}, kinds)

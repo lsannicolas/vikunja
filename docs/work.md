@@ -101,8 +101,8 @@ Claimed items
 - `url` must be http(s). PRs are kept as `pr` events on the claim's lease. An item's `prs[]` are the PRs of all
   its claims, in order, each once, and they stay after the claim ends. A URL the item already has changes nothing;
   a new one adds 1 to the claim's `prs_total`.
-- `finish` adds the note first, if there is one. `review` moves the card to Review, wherever it is, and puts the
-  lease in review (its repos stay held: renew it while the deploy runs). `done` moves the card to Done, which marks
+- `finish` adds the note first, if there is one. `review` moves the card to Review, wherever it is, puts the
+  lease in review, and releases its repository locks (keeping the work-item claim held so the card stays in Review until `done`). `done` moves the card to Done, which marks
   the task done, and releases the lease.
 - Otherwise the card follows its claim only out of the columns a claim puts it in: an active claim moves it from
   Ready to Doing, a claim in review from Ready or Doing to Review, and an ended claim (unclaim, release or lapse)

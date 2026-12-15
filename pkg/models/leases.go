@@ -327,6 +327,12 @@ func lapseLeases(s *xorm.Session, now time.Time) error {
 		return err
 	}
 	for _, l := range held {
+		if l.State == LeaseStateReview {
+			// Review leases hold only their work:<id> item lock, never repository locks.
+			if _, err := s.Where("lease_id = ? AND repo NOT LIKE 'work:%'", l.ID).Delete(&LeaseRepo{}); err != nil {
+				return err
+			}
+		}
 		if l.ExpiresAt.After(now) {
 			continue
 		}
@@ -517,8 +523,9 @@ func ReportLeaseProgress(ctx context.Context, a *user.User, id int64, p *LeasePr
 	return lease, err
 }
 
-// ReleaseLease ends a lease ("released", the default) or parks it in Review, where
-// its repos stay held until a later release. Releasing an ended lease does nothing.
+// ReleaseLease ends a lease ("released", the default) or parks it in Review, releasing
+// its repository locks while keeping any work-item claim held until a later release.
+// Releasing an ended lease does nothing.
 func ReleaseLease(ctx context.Context, a *user.User, id int64, state string) error {
 	if state == "" {
 		state = LeaseStateReleased
@@ -541,8 +548,13 @@ func ReleaseLease(ctx context.Context, a *user.User, id int64, state string) err
 	})
 }
 
-// reviewLease parks a held lease in review; its repos stay held until it is released.
+// reviewLease parks a held lease in review and releases its repository locks
+// so other agents can work on those repos while PRs await review; any work:<id>
+// lock stays held so the work item itself remains claimed until finished.
 func reviewLease(s *xorm.Session, l *Lease) error {
+	if _, err := s.Where("lease_id = ? AND repo NOT LIKE 'work:%'", l.ID).Delete(&LeaseRepo{}); err != nil {
+		return err
+	}
 	if l.State == LeaseStateReview {
 		return nil
 	}
