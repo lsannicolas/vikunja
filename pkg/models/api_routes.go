@@ -387,11 +387,46 @@ var agentTokenPermissions = map[string]agentPermission{
 	"GET /api/v1/work/:ref":              {"work", "read_all"},
 	"POST /api/v1/work":                  agentWorkCreate,
 	"POST /api/v1/work/:ref/claim":       {"work", "claim"},
+	"POST /api/v1/work/:ref/promote":     {"work", "promote"},
 	"POST /api/v1/work/:ref/note":        {"work", "note"},
 	"POST /api/v1/work/:ref/pr":          {"work", "pr"},
 	"POST /api/v1/work/:ref/finish":      {"work", "finish"},
 	"POST /api/v1/work/:ref/unclaim":     {"work", "unclaim"},
 	"POST /api/v1/work/:ref/clear-lapse": {"work", "clear_lapse"},
+}
+
+// AgentTokenPermissions builds the canonical permission map for a Slate agent API token
+// directly from agentTokenPermissions so CLI sync stays in lockstep with registered routes.
+func AgentTokenPermissions(includeCreateReady, includePromote, includeClearLapse bool) APIPermissions {
+	groups := map[string]map[string]struct{}{}
+	add := func(group, perm string) {
+		if groups[group] == nil {
+			groups[group] = map[string]struct{}{}
+		}
+		groups[group][perm] = struct{}{}
+	}
+	for _, gp := range agentTokenPermissions {
+		if gp.group == "work" && gp.perm == "promote" && !includePromote {
+			continue
+		}
+		if gp.group == "work" && gp.perm == "clear_lapse" && !includeClearLapse {
+			continue
+		}
+		add(gp.group, gp.perm)
+	}
+	if includeCreateReady {
+		add("work", WorkCreateReadyPermission)
+	}
+	out := make(APIPermissions, len(groups))
+	for group, permSet := range groups {
+		perms := make([]string, 0, len(permSet))
+		for p := range permSet {
+			perms = append(perms, p)
+		}
+		slices.Sort(perms)
+		out[group] = perms
+	}
+	return out
 }
 
 func agentRouteKey(method, path string) string {

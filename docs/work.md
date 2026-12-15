@@ -17,6 +17,8 @@ POST /work  {title, description?, repos?[], priority?, ready?=false}            
 POST /work/{ref}/claim    {holder, thread_url?, ttl_minutes?=240, repos?[]}           201 {item, lease}
      409 {reason: "claimed"|"not_ready"|"repos_held", holder?, expires_at?, conflicts?: [{repo, lease_id, holder,
           title, expires_at}]}   nothing was taken
+POST /work/{ref}/promote  {}                                    200 item
+     409 {reason: "claimed"|"not_inbox", holder?, expires_at?}  moves an unclaimed Inbox item to Ready (idempotent if Ready)
 POST /work/{ref}/note     {note}                                200 item
 POST /work/{ref}/pr       {url}                                 200 item
 POST /work/{ref}/finish   {state: "review"|"done", note?}       200 item
@@ -32,9 +34,10 @@ lease_id, expires_at, created_at}, lapsed?: {holder, thread_url, lease_id, lapse
 notes_count, created_at, updated_at}`. A claim's lease is a lease as in
 docs/leases.md with `work_item` set to the item's id. Renew it with `POST /leases/{lease_id}/renew`.
 
-Token permissions (group `work`): `read_all`, `create`, `create_ready`, `claim`, `note`, `pr`, `finish`,
-`unclaim`, `clear_lapse`. The agents' token has all of `leases` and all of `work` except `create_ready` and
-`clear_lapse`, which are the owner's.
+Token permissions (group `work`): `read_all`, `create`, `create_ready`, `promote`, `claim`, `note`, `pr`, `finish`,
+`unclaim`, `clear_lapse`. Base agent tokens hold all of `leases` and `work` except `create_ready`, `promote` and
+`clear_lapse`; opt-in host CLI sync (`vikunja agent-token sync --user <owner> --title <title> [--create-ready] [--promote]`)
+updates an existing token's permissions in place without rotating its secret (or issues one with `--create`).
 
 ## Decisions the contract left open, as built
 

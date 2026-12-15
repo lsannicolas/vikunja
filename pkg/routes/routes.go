@@ -534,6 +534,7 @@ func registerAgentRoutes(a *echo.Group) {
 	a.POST("/work", apiv1.CreateWork)
 	a.GET("/work/:ref", apiv1.GetWork)
 	a.POST("/work/:ref/claim", apiv1.ClaimWork)
+	a.POST("/work/:ref/promote", apiv1.PromoteWork)
 	a.POST("/work/:ref/note", apiv1.NoteWork)
 	a.POST("/work/:ref/pr", apiv1.AddWorkPR)
 	a.POST("/work/:ref/finish", apiv1.FinishWork)
