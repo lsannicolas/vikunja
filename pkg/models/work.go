@@ -446,6 +446,38 @@ func GetWorkItem(ctx context.Context, a *user.User, ref string) (item *WorkItem,
 	return item, err
 }
 
+// PromoteWorkItem moves an unclaimed Inbox item to Ready so an agent can claim it.
+// Calling it on an item that is already in Ready is idempotent.
+func PromoteWorkItem(ctx context.Context, a *user.User, ref string) (item *WorkItem, err error) {
+	err = workItemTx(ctx, a, ref, func(s *xorm.Session, owner *user.User, b *leaseBoard, t *Task) error {
+		held, err := heldClaim(s, t.ID)
+		if err != nil {
+			return err
+		}
+		if held != nil {
+			ends := held.ExpiresAt.UTC()
+			return &ErrWorkConflict{Reason: "claimed", Holder: held.Holder, ExpiresAt: &ends}
+		}
+		column, err := b.columnOf(s, t.ID)
+		if err != nil {
+			return err
+		}
+		if column == workReady {
+			item, err = loadWorkItem(s, b, t.ID)
+			return err
+		}
+		if column != workInbox {
+			return &ErrWorkConflict{Reason: "not_inbox"}
+		}
+		if err := b.move(s, owner, t.ID, workReady); err != nil {
+			return err
+		}
+		item, err = loadWorkItem(s, b, t.ID)
+		return err
+	})
+	return item, err
+}
+
 // ClaimWorkItem takes a Ready, unclaimed item and the lease on its repos (the item's repos and the extra ones asked
 // for) in one transaction, all or nothing, and moves its card to Doing.
 func ClaimWorkItem(ctx context.Context, a *user.User, ref string, r *WorkClaimRequest) (item *WorkItem, lease *Lease, err error) {

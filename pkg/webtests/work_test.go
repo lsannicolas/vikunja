@@ -59,7 +59,7 @@ func TestWorkTokenPermission(t *testing.T) {
 
 	routes := models.GetAPITokenRoutes()["work"]
 	require.NotNil(t, routes, "the work permission group must be advertised")
-	for _, p := range append(workPermissions, "create_ready") {
+	for _, p := range append(workPermissions, "create_ready", "promote") {
 		assert.Contains(t, routes, p)
 	}
 
@@ -161,6 +161,50 @@ func TestWorkTokenPermission(t *testing.T) {
 	}
 	res = do(http.MethodGet, "/api/v1/leases", "", leasesOnly)
 	assert.Equal(t, http.StatusOK, res.Code, "the lease group still works on its own")
+}
+
+// A token with work.promote may move an unclaimed Inbox item to Ready (idempotently), while a token without
+// work.promote is refused (401) and a claimed item is refused (409 claimed).
+func TestWorkPromotePermission(t *testing.T) {
+	e, err := setupTestEnv()
+	require.NoError(t, err)
+
+	baseAgent := newAgentToken(t, "agents-base", models.AgentTokenPermissions(false, false, false))
+	promoAgent := newAgentToken(t, "agents-promote", models.AgentTokenPermissions(true, true, false))
+
+	do := func(method, path, body, token string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		req.Header.Set(echo.HeaderContentType, echo.MIMEApplicationJSON)
+		req.Header.Set(echo.HeaderAuthorization, "Bearer "+token)
+		res := httptest.NewRecorder()
+		e.ServeHTTP(res, req)
+		return res
+	}
+
+	res := do(http.MethodPost, "/api/v1/work", `{"title":"Inbox item","repos":["home-microservices"]}`, baseAgent)
+	require.Equal(t, http.StatusCreated, res.Code, res.Body.String())
+	assert.Contains(t, res.Body.String(), `"ref":"SL-1"`)
+	assert.Contains(t, res.Body.String(), `"bucket":"inbox"`)
+
+	// Without work.promote: 401.
+	res = do(http.MethodPost, "/api/v1/work/SL-1/promote", ``, baseAgent)
+	assert.Equal(t, http.StatusUnauthorized, res.Code)
+
+	// With work.promote: moves Inbox -> Ready, and is idempotent once Ready.
+	res = do(http.MethodPost, "/api/v1/work/SL-1/promote", ``, promoAgent)
+	require.Equal(t, http.StatusOK, res.Code, res.Body.String())
+	assert.Contains(t, res.Body.String(), `"bucket":"ready"`)
+
+	res = do(http.MethodPost, "/api/v2/work/SL-1/promote", ``, promoAgent)
+	require.Equal(t, http.StatusOK, res.Code, res.Body.String())
+	assert.Contains(t, res.Body.String(), `"bucket":"ready"`)
+
+	// Once claimed, promote returns 409 claimed.
+	res = do(http.MethodPost, "/api/v1/work/SL-1/claim", `{"holder":"T3 thread"}`, promoAgent)
+	require.Equal(t, http.StatusCreated, res.Code, res.Body.String())
+	res = do(http.MethodPost, "/api/v1/work/SL-1/promote", ``, promoAgent)
+	assert.Equal(t, http.StatusConflict, res.Code)
+	assert.Contains(t, res.Body.String(), `"reason":"claimed"`)
 }
 
 // The owner's side in the web UI (a session on /api/v2): moving a claimed card out of Doing, or marking it done, is a

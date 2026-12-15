@@ -130,6 +130,27 @@ func ClaimWork(c *echo.Context) error {
 	return c.JSON(http.StatusCreated, &models.WorkClaimed{Item: item, Lease: lease})
 }
 
+// PromoteWork moves an unclaimed Inbox work item to Ready.
+// @Summary Promote an Inbox work item to Ready
+// @tags work
+// @Produce json
+// @Security JWTKeyAuth
+// @Param ref path string true "SL-12 (any case) or the task id"
+// @Success 200 {object} models.WorkItem
+// @Failure 409 {object} models.ErrWorkConflict "claimed or not_inbox"
+// @Router /work/{ref}/promote [post]
+func PromoteWork(c *echo.Context) error {
+	u, err := user.GetCurrentUser(c)
+	if err != nil {
+		return err
+	}
+	item, err := models.PromoteWorkItem(c.Request().Context(), u, c.Param("ref"))
+	if err != nil {
+		return leaseFail(c, err)
+	}
+	return c.JSON(http.StatusOK, item)
+}
+
 // NoteWork adds a note to a claimed item: a task comment and a line on its lease.
 // @Summary Note on a claimed work item
 // @tags work
