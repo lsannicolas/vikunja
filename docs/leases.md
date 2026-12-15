@@ -18,7 +18,7 @@ POST   /leases                {holder, title, repos[], sweep?, ttl_minutes?=240,
   400  {message}  empty repos, duplicate repos, bad repo name, ttl > 480, bad thread_url or sweep
 POST   /leases/{id}/renew     {ttl_minutes?=240}   200 lease   404 unknown   410 already released/lapsed
 POST   /leases/{id}/progress  {note, prs_done?, prs_total?}   200 lease (appends to the timeline)   404/410 as renew
-DELETE /leases/{id}           {state?: "released"|"review"}  204  ("review": repos stay held until a later DELETE)
+DELETE /leases/{id}           {state?: "released"|"review"}  204  ("review": releases repo locks; keeps card/claim in Review until a later DELETE)
 GET    /leases?state=active|waiting|done   200 [lease...] (active includes review; done is the last 100)
 POST   /leases/waiters        {holder, title, repos[], thread_url?}   201 {id, ...}
 DELETE /leases/waiters/{id}   204   404 unknown
