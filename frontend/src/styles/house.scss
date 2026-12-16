@@ -28,9 +28,11 @@
 	--text-strong: var(--fg);
 	--text-light: var(--faint);
 	--text-muted: var(--muted);
+	--grey-50: var(--panel);
 	--grey-100: var(--soft);
 	--grey-200: var(--line);
 	--grey-300: color-mix(in srgb, var(--fg) 30%, var(--bg));
+	--grey-light: var(--faint);
 	--grey-400: var(--faint);
 	--grey-500: var(--faint);
 	--grey-600: var(--muted);
@@ -95,9 +97,22 @@ html:root {
 		font: 600 20px / 1.2 var(--disp);
 	}
 
-	// The sidebar is part of the solid page, its current place in the lens.
+	// The sidebar is part of the solid page on desktop, and a floating glass drawer on narrow screens.
 	.menu-container {
 		background: transparent;
+
+		@media screen and (max-width: 769px) {
+			background: var(--glass-dense);
+			backdrop-filter: var(--glass-filter);
+			box-shadow: var(--glass-shadow);
+			border-radius: 0 var(--r-xl) var(--r-xl) 0;
+		}
+	}
+
+	@media screen and (max-width: 769px) {
+		.mobile-overlay {
+			background: var(--veil);
+		}
 	}
 
 	.menu-list a,
@@ -357,19 +372,145 @@ html:root {
 		}
 	}
 
-	// Sheets and dropdowns float: dense glass.
+	// Task detail view: inline title and selects stay borderless at rest, matching Kanban bucket titles.
+	.task-view .heading .title.input:not(:hover, :focus),
+	.task-view .details .select:not(.has-defaults) select:not(:hover, :focus) {
+		background: transparent;
+		border-color: transparent;
+		box-shadow: none;
+	}
+
+	.task-view-container .scroll-to-comments-button {
+		background: var(--glass-dense);
+		backdrop-filter: var(--glass-filter);
+		border-color: var(--line);
+		color: var(--fg);
+	}
+
+	// Light mode's --ok (#1b6f48) is dark emerald, so upstream's fixed dark label fails contrast on it.
+	&.light .task-view .action-buttons .button.button--mark-done.is-pending {
+		color: var(--hi);
+	}
+
+	// Modals, sheets, dropdowns and popups float: dense glass over the kit's veil.
+	.modal-dialog:not(.fullscreen, .bottom-sheet) {
+		background: var(--veil);
+	}
+
+	@media screen and (min-width: 770px) {
+		.modal-dialog:not(.fullscreen, .bottom-sheet) .modal-container > .close {
+			inline-size: var(--ctl);
+			block-size: var(--ctl);
+			display: inline-grid;
+			place-items: center;
+			border-radius: 50%;
+			background: var(--glass-dense);
+			backdrop-filter: var(--glass-filter);
+			box-shadow: var(--glass-shadow);
+			color: var(--fg);
+			font-size: 1.125rem;
+		}
+	}
+
+	// Task detail modals use --site-background upstream, which is transparent here for the ground glow.
+	.modal-content .task-view-container.is-modal .task-view {
+		background: var(--glass-dense) !important;
+		backdrop-filter: var(--glass-filter);
+		box-shadow: var(--glass-shadow);
+		border-radius: var(--r-xl);
+		padding: var(--sp-6);
+	}
+
+	// Confirmation modals render .modal-header directly without a <Card>; give them a glass dialog surface so
+	// text and the danger Cancel button hold contrast in both dark and light schemes.
+	.modal-content:has(.modal-header) {
+		background: var(--glass-dense);
+		backdrop-filter: var(--glass-filter);
+		box-shadow: var(--glass-shadow);
+		border-radius: var(--r-xl);
+		color: var(--fg);
+		min-block-size: 0;
+		padding: var(--sp-6);
+		gap: var(--sp-4);
+	}
+
 	.modal-content > .card,
 	.dropdown-content,
 	.popup {
-		background: var(--glass-dense);
+		background: var(--glass-dense) !important;
 		backdrop-filter: var(--glass-filter);
 		box-shadow: var(--glass-shadow);
 		border-radius: var(--r-lg);
 	}
 
+	.modal-content > .card .card-footer {
+		background: transparent;
+		border-block-start: 1px solid var(--sep);
+		border-radius: 0 0 var(--r-lg) var(--r-lg);
+	}
+
+	// .navbar already carries backdrop-filter (a backdrop root), so a nested glass dropdown cannot blur the page
+	// below the bar (and DESIGN.md forbids glass on glass); keep navbar menus solid.
+	.navbar .dropdown-content {
+		background: var(--panel) !important;
+		backdrop-filter: none;
+		box-shadow: var(--shadow-2), inset 0 0 0 1px var(--line);
+	}
+
+	// Bottom sheet modals (mobile datepicker): match FloatSheet's glass surface and sheet corner.
+	.bottom-sheet__panel {
+		background: var(--glass-dense);
+		backdrop-filter: var(--glass-filter);
+		box-shadow: var(--glass-shadow);
+		border-radius: var(--r-xl) var(--r-xl) 0 0;
+	}
+
+	// Mobile full-screen modals hide #app underneath, so solid --panel keeps light and dark schemes crisp.
+	@media screen and (max-width: 769px) {
+		.modal-content .task-view-container.is-modal .task-view {
+			background: var(--panel) !important;
+			backdrop-filter: none;
+			box-shadow: none;
+			border-radius: 0;
+			padding: var(--sp-4);
+			min-block-size: calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+		}
+
+		.modal-content > .card {
+			background: var(--panel) !important;
+			backdrop-filter: none;
+			box-shadow: none;
+		}
+
+		.modal-container:has(.modal-header) {
+			display: flex;
+			align-items: center;
+			justify-content: center;
+			padding: var(--sp-4);
+		}
+	}
+
+	// Mobile install banner: upstream inverts --grey-900/--grey-200, which breaks icon and light-mode contrast here.
+	.add-to-home-screen {
+		background: var(--glass-dense);
+		backdrop-filter: var(--glass-filter);
+		box-shadow: var(--glass-shadow);
+		border-radius: var(--r-lg);
+		color: var(--fg);
+
+		.add-icon {
+			color: var(--accent);
+		}
+	}
+
 	:focus-visible {
 		outline-color: var(--accent);
 	}
+}
+
+// Keep Vikunja's bottom banners out from under any open modal dialog (matching FloatSheet.vue).
+body:has(dialog[open].modal-dialog) .bottom-banners {
+	visibility: hidden;
 }
 
 // The phone: each column takes most of the screen and snaps, so a board reads one column at a time at 390 px.
