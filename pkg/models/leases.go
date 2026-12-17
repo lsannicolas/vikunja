@@ -48,6 +48,13 @@ const (
 	LeaseStateLapsed   = "lapsed"
 	LeaseStateWaiting  = "waiting"
 
+	WaiterStateWaiting     = "waiting"
+	WaiterStateReadyToWake = "ready_to_wake"
+	WaiterStateNotified    = "notified"
+
+	WakeOnMerge  = "merge"
+	WakeOnReview = "review"
+
 	LeaseDefaultTTLMinutes = 240
 	LeaseMaxTTLMinutes     = 480
 	LeaseBoardTitle        = "Agent leases"
@@ -93,14 +100,18 @@ func (w *LeaseSweep) UnmarshalJSON(b []byte) error {
 	return nil
 }
 
-// Lease represents an exclusive repository reservation or a single work item claim.
+// Lease represents an exclusive repository or feature-scoped reservation, or a single work item claim.
 type Lease struct {
 	ID        int64      `xorm:"bigint autoincr not null unique pk" json:"id"`
 	OwnerID   int64      `xorm:"bigint not null index" json:"-"`
 	Holder    string     `xorm:"varchar(250) not null" json:"holder"`
 	Title     string     `xorm:"text not null" json:"title"`
 	Repos     []string   `xorm:"json not null" json:"repos"`
+	Paths     []string   `xorm:"json null" json:"paths"`
+	Branch    string     `xorm:"varchar(250) not null default ''" json:"branch,omitempty"`
+	PRURL     string     `xorm:"text null 'pr_url'" json:"pr_url,omitempty"`
 	Sweep     LeaseSweep `xorm:"varchar(100) not null default ''" json:"sweep"`
+	ThreadID  string     `xorm:"varchar(250) not null default '' 'thread_id'" json:"thread_id,omitempty"`
 	ThreadURL string     `xorm:"text null 'thread_url'" json:"thread_url"`
 	State     string     `xorm:"varchar(20) not null index" json:"state"`
 	ExpiresAt time.Time  `xorm:"datetime not null index" json:"expires_at"`
@@ -141,37 +152,80 @@ type LeaseEvent struct {
 
 func (*LeaseEvent) TableName() string { return "lease_events" }
 
-// LeaseWaiter is a parked request for repos someone else holds.
+// LeaseWaiter is a parked request for repos or feature paths someone else holds.
 type LeaseWaiter struct {
-	ID        int64     `xorm:"bigint autoincr not null unique pk" json:"id"`
-	OwnerID   int64     `xorm:"bigint not null index" json:"-"`
-	Holder    string    `xorm:"varchar(250) not null" json:"holder"`
-	Title     string    `xorm:"text not null" json:"title"`
-	Repos     []string  `xorm:"json not null" json:"repos"`
-	ThreadURL string    `xorm:"text null 'thread_url'" json:"thread_url"`
-	TaskID    int64     `xorm:"bigint not null default 0" json:"task_id"`
-	CreatedAt time.Time `xorm:"created not null" json:"created_at"`
-	State     string    `xorm:"-" json:"state"`
+	ID                 int64      `xorm:"bigint autoincr not null unique pk" json:"id"`
+	OwnerID            int64      `xorm:"bigint not null index" json:"-"`
+	Holder             string     `xorm:"varchar(250) not null" json:"holder"`
+	Title              string     `xorm:"text not null" json:"title"`
+	Repos              []string   `xorm:"json not null" json:"repos"`
+	Paths              []string   `xorm:"json null" json:"paths"`
+	ThreadID           string     `xorm:"varchar(250) not null default '' 'thread_id'" json:"thread_id,omitempty"`
+	ThreadURL          string     `xorm:"text null 'thread_url'" json:"thread_url"`
+	BlockedByLeaseID   int64      `xorm:"bigint not null default 0 'blocked_by_lease_id'" json:"blocked_by_lease_id,omitempty"`
+	BlockedBySessionID int64      `xorm:"bigint not null default 0 'blocked_by_session_id'" json:"blocked_by_session_id,omitempty"`
+	WakeOn             string     `xorm:"varchar(20) not null default 'merge' 'wake_on'" json:"wake_on"`
+	Note               string     `xorm:"text null" json:"note,omitempty"`
+	State              string     `xorm:"varchar(20) not null default 'waiting' index 'state'" json:"state"`
+	WakeReason         string     `xorm:"varchar(40) not null default '' 'wake_reason'" json:"wake_reason,omitempty"`
+	WakeBranch         string     `xorm:"varchar(250) not null default '' 'wake_branch'" json:"wake_branch,omitempty"`
+	WakePRURL          string     `xorm:"text null 'wake_pr_url'" json:"wake_pr_url,omitempty"`
+	WakeSHA            string     `xorm:"varchar(64) not null default '' 'wake_sha'" json:"wake_sha,omitempty"`
+	ReadyAt            *time.Time `xorm:"datetime null 'ready_at'" json:"ready_at,omitempty"`
+	NotifiedAt         *time.Time `xorm:"datetime null 'notified_at'" json:"notified_at,omitempty"`
+	TaskID             int64      `xorm:"bigint not null default 0" json:"task_id"`
+	CreatedAt          time.Time  `xorm:"created not null" json:"created_at"`
 }
 
 func (*LeaseWaiter) TableName() string { return "lease_waiters" }
 
 // LeaseRequest is the body of POST /leases and POST /leases/waiters.
 type LeaseRequest struct {
-	Holder     string     `json:"holder"`
-	Title      string     `json:"title"`
-	Repos      []string   `json:"repos"`
-	Sweep      LeaseSweep `json:"sweep"`
-	TTLMinutes int        `json:"ttl_minutes"`
-	ThreadURL  string     `json:"thread_url"`
+	Holder             string     `json:"holder"`
+	Title              string     `json:"title"`
+	Repos              []string   `json:"repos"`
+	Paths              []string   `json:"paths"`
+	Branch             string     `json:"branch"`
+	PRURL              string     `json:"pr_url"`
+	Sweep              LeaseSweep `json:"sweep"`
+	TTLMinutes         int        `json:"ttl_minutes"`
+	ThreadID           string     `json:"thread_id"`
+	ThreadURL          string     `json:"thread_url"`
+	BlockedByLeaseID   int64      `json:"blocked_by_lease_id"`
+	BlockedBySessionID int64      `json:"blocked_by_session_id"`
+	WakeOn             string     `json:"wake_on"`
+	Note               string     `json:"note"`
 }
 
-// LeaseConflict names a repo someone else holds.
+// LeaseUpdate is the body of PATCH /leases/:id for narrowing scope or updating branch/PR/thread metadata.
+type LeaseUpdate struct {
+	Title     *string  `json:"title"`
+	Paths     []string `json:"paths"`
+	Branch    *string  `json:"branch"`
+	PRURL     *string  `json:"pr_url"`
+	ThreadID  *string  `json:"thread_id"`
+	ThreadURL *string  `json:"thread_url"`
+}
+
+// LeaseReleaseOptions is the optional JSON body of DELETE /leases/:id.
+type LeaseReleaseOptions struct {
+	State     string `json:"state"`
+	Branch    string `json:"branch"`
+	PRURL     string `json:"pr_url"`
+	MergedSHA string `json:"merged_sha"`
+	Note      string `json:"note"`
+}
+
+// LeaseConflict names a repo or path scope someone else holds.
 type LeaseConflict struct {
 	Repo      string    `json:"repo"`
 	LeaseID   int64     `json:"lease_id"`
 	Holder    string    `json:"holder"`
 	Title     string    `json:"title"`
+	Paths     []string  `json:"paths,omitempty"`
+	Branch    string    `json:"branch,omitempty"`
+	ThreadID  string    `json:"thread_id,omitempty"`
+	ThreadURL string    `json:"thread_url,omitempty"`
 	ExpiresAt time.Time `json:"expires_at"`
 }
 
@@ -200,9 +254,57 @@ func leaseInvalid(format string, args ...any) error {
 	return &ErrLeaseInvalid{Message: fmt.Sprintf(format, args...)}
 }
 
+func normalizedOrWildcard(paths []string) []string {
+	if len(paths) == 0 {
+		return []string{"*"}
+	}
+	return paths
+}
+
+func isRepoWide(paths []string) bool {
+	if len(paths) == 0 {
+		return true
+	}
+	return slices.Contains(paths, "*")
+}
+
+func firstNonEmpty(values ...string) string {
+	for _, v := range values {
+		if s := strings.TrimSpace(v); s != "" {
+			return s
+		}
+	}
+	return ""
+}
+
+func reposIntersect(a, b []string) bool {
+	for _, x := range a {
+		if slices.Contains(b, x) {
+			return true
+		}
+	}
+	return false
+}
+
+func validateScopedPaths(repos []string, rawPaths []string, sweep LeaseSweep) ([]string, error) {
+	paths, err := normalizeSessionPaths(rawPaths)
+	if err != nil {
+		return nil, err
+	}
+	if !isRepoWide(paths) && (len(repos) != 1 || sweep != "") {
+		return nil, leaseInvalid("paths can only be scoped on a single non-sweep repository")
+	}
+	return paths, nil
+}
+
 func validateLeaseRequest(r *LeaseRequest, waiter bool) error {
 	r.Holder = strings.TrimSpace(r.Holder)
 	r.Title = strings.TrimSpace(r.Title)
+	r.Branch = strings.TrimSpace(r.Branch)
+	r.PRURL = strings.TrimSpace(r.PRURL)
+	r.ThreadID = strings.TrimSpace(r.ThreadID)
+	r.ThreadURL = strings.TrimSpace(r.ThreadURL)
+	r.Note = strings.TrimSpace(r.Note)
 	if r.Holder == "" || len(r.Holder) > 250 {
 		return leaseInvalid("holder is required (at most 250 characters)")
 	}
@@ -215,13 +317,28 @@ func validateLeaseRequest(r *LeaseRequest, waiter bool) error {
 	if err := validateRepos(r.Repos); err != nil {
 		return err
 	}
+	paths, err := validateScopedPaths(r.Repos, r.Paths, r.Sweep)
+	if err != nil {
+		return err
+	}
+	r.Paths = paths
 	if !leaseSweepName.MatchString(string(r.Sweep)) {
 		return leaseInvalid("sweep must be a short name (letters, digits, . _ / -)")
+	}
+	if r.PRURL != "" && !isHTTPURL(r.PRURL) {
+		return leaseInvalid("pr_url must be an http(s) URL")
 	}
 	if r.ThreadURL != "" && !isHTTPURL(r.ThreadURL) {
 		return leaseInvalid("thread_url must be an http(s) URL")
 	}
 	if waiter {
+		r.WakeOn = strings.TrimSpace(r.WakeOn)
+		if r.WakeOn == "" {
+			r.WakeOn = WakeOnMerge
+		}
+		if r.WakeOn != WakeOnMerge && r.WakeOn != WakeOnReview {
+			return leaseInvalid(`wake_on must be "merge" or "review"`)
+		}
 		return nil
 	}
 	return validateTTL(&r.TTLMinutes)
@@ -327,7 +444,11 @@ func leaseTxOnce(s *xorm.Session, a *user.User, fn func(s *xorm.Session, owner *
 	if err != nil {
 		return err
 	}
-	if err := lapseLeases(s, time.Now()); err != nil {
+	now := time.Now().UTC()
+	if err := lapseLeases(s, now); err != nil {
+		return err
+	}
+	if err := lapseAgentSessions(s, now); err != nil {
 		return err
 	}
 	return fn(s, owner)
@@ -353,19 +474,35 @@ func lapseLeases(s *xorm.Session, now time.Time) error {
 
 // endLease ends a held lease at the given time; its timeline's last line carries the same time.
 func endLease(s *xorm.Session, l *Lease, state string, at time.Time) error {
+	return endLeaseWithMeta(s, l, state, at, "", "", "")
+}
+
+func endLeaseWithMeta(s *xorm.Session, l *Lease, state string, at time.Time, branch, prURL, mergedSHA string) error {
 	if _, err := s.Where("lease_id = ?", l.ID).Delete(&LeaseRepo{}); err != nil {
 		return err
 	}
 	l.State = state
 	l.EndedAt = &at
-	if _, err := s.ID(l.ID).Cols("state", "ended_at").Update(l); err != nil {
+	cols := []string{"state", "ended_at"}
+	if b := strings.TrimSpace(branch); b != "" {
+		l.Branch = b
+		cols = append(cols, "branch")
+	}
+	if p := strings.TrimSpace(prURL); p != "" {
+		l.PRURL = p
+		cols = append(cols, "pr_url")
+	}
+	if _, err := s.ID(l.ID).Cols(cols...).Update(l); err != nil {
 		return err
 	}
 	ended := &LeaseEvent{LeaseID: l.ID, Kind: state, PrsDone: l.PrsDone, PrsTotal: l.PrsTotal, Created: at}
 	if _, err := s.NoAutoTime().Insert(ended); err != nil {
 		return err
 	}
-	return syncLeaseCard(s, l)
+	if err := syncLeaseCard(s, l); err != nil {
+		return err
+	}
+	return wakeWaitersForLease(s, l, state, branch, prURL, mergedSHA, at)
 }
 
 func addLeaseEvent(s *xorm.Session, leaseID int64, kind, note string, done, total int64) error {
@@ -373,13 +510,13 @@ func addLeaseEvent(s *xorm.Session, leaseID int64, kind, note string, done, tota
 	return err
 }
 
-// AcquireLease takes every requested repo or none of them.
+// AcquireLease takes every requested repo (or feature path scope on one repo) or none of them.
 func AcquireLease(ctx context.Context, a *user.User, r *LeaseRequest) (lease *Lease, err error) {
 	if err := validateLeaseRequest(r, false); err != nil {
 		return nil, err
 	}
 	err = leaseTx(ctx, a, func(s *xorm.Session, owner *user.User) error {
-		if err := checkReposFree(s, r.Repos, false); err != nil {
+		if err := checkReposFree(s, r.Repos, r.Paths, false, 0); err != nil {
 			return err
 		}
 		lease = &Lease{
@@ -387,12 +524,20 @@ func AcquireLease(ctx context.Context, a *user.User, r *LeaseRequest) (lease *Le
 			Holder:    r.Holder,
 			Title:     r.Title,
 			Repos:     r.Repos,
+			Paths:     r.Paths,
+			Branch:    r.Branch,
+			PRURL:     r.PRURL,
 			Sweep:     r.Sweep,
+			ThreadID:  r.ThreadID,
 			ThreadURL: r.ThreadURL,
 			State:     LeaseStateActive,
 			ExpiresAt: leaseEnd(r.TTLMinutes),
 		}
-		return takeLease(s, lease, r.Repos)
+		var keys []string
+		if isRepoWide(r.Paths) || r.Sweep != "" {
+			keys = r.Repos
+		}
+		return takeLease(s, lease, keys)
 	})
 	return lease, err
 }
@@ -406,11 +551,14 @@ func leaseEnd(ttlMinutes int) time.Time {
 func currentRepoLeases(s *xorm.Session) ([]*Lease, error) {
 	var held []*Lease
 	err := s.In("state", LeaseStateActive, LeaseStateReview).Asc("id").Find(&held)
+	for _, l := range held {
+		l.Paths = normalizedOrWildcard(l.Paths)
+	}
 	return held, err
 }
 
-// Two tasks can coexist. A maintenance reservation is exclusive in both directions.
-func checkReposFree(s *xorm.Session, repos []string, claiming bool) error {
+// Two tasks can coexist. Explicit reservations conflict when repos and paths overlap.
+func checkReposFree(s *xorm.Session, repos, paths []string, claiming bool, excludeLeaseID int64) error {
 	if len(repos) == 0 {
 		return nil
 	}
@@ -418,24 +566,129 @@ func checkReposFree(s *xorm.Session, repos []string, claiming bool) error {
 	if err != nil {
 		return err
 	}
+	reqPaths := normalizedOrWildcard(paths)
 	conflict := &ErrLeaseConflict{}
 	for _, repo := range repos {
 		for _, other := range held {
+			if other.ID == excludeLeaseID {
+				continue
+			}
 			if claiming && other.WorkItem > 0 && other.Sweep == "" {
 				continue
 			}
-			if slices.Contains(other.Repos, repo) {
-				conflict.Conflicts = append(conflict.Conflicts, LeaseConflict{
-					Repo: repo, LeaseID: other.ID, Holder: other.Holder,
-					Title: other.Title, ExpiresAt: other.ExpiresAt,
-				})
+			if !slices.Contains(other.Repos, repo) {
+				continue
 			}
+			otherPaths := normalizedOrWildcard(other.Paths)
+			if !PathsOverlap(reqPaths, otherPaths) {
+				continue
+			}
+			conflict.Conflicts = append(conflict.Conflicts, LeaseConflict{
+				Repo: repo, LeaseID: other.ID, Holder: other.Holder,
+				Title: other.Title, Paths: otherPaths, Branch: other.Branch,
+				ThreadID: other.ThreadID, ThreadURL: other.ThreadURL,
+				ExpiresAt: other.ExpiresAt,
+			})
 		}
 	}
 	if len(conflict.Conflicts) == 0 {
 		return nil
 	}
 	return conflict
+}
+
+// UpdateLease updates a held lease's paths, branch, PR URL, thread metadata, or title.
+// Widening paths re-checks conflicts; narrowing paths frees matching waiters.
+func UpdateLease(ctx context.Context, a *user.User, id int64, u *LeaseUpdate) (lease *Lease, err error) {
+	if u.PRURL != nil && strings.TrimSpace(*u.PRURL) != "" && !isHTTPURL(strings.TrimSpace(*u.PRURL)) {
+		return nil, leaseInvalid("pr_url must be an http(s) URL")
+	}
+	if u.ThreadURL != nil && strings.TrimSpace(*u.ThreadURL) != "" && !isHTTPURL(strings.TrimSpace(*u.ThreadURL)) {
+		return nil, leaseInvalid("thread_url must be an http(s) URL")
+	}
+	err = leaseTx(ctx, a, func(s *xorm.Session, owner *user.User) error {
+		l, err := getOwnedLease(s, owner, id)
+		if err != nil {
+			return err
+		}
+		if !isHeld(l) {
+			return ErrLeaseGone
+		}
+		l.Paths = normalizedOrWildcard(l.Paths)
+		cols := []string{}
+		pathsChanged := false
+		if u.Title != nil {
+			t := strings.TrimSpace(*u.Title)
+			if t == "" {
+				return leaseInvalid("title must not be empty")
+			}
+			l.Title = t
+			cols = append(cols, "title")
+		}
+		if u.Branch != nil {
+			l.Branch = strings.TrimSpace(*u.Branch)
+			cols = append(cols, "branch")
+		}
+		if u.PRURL != nil {
+			l.PRURL = strings.TrimSpace(*u.PRURL)
+			cols = append(cols, "pr_url")
+		}
+		if u.ThreadID != nil {
+			l.ThreadID = strings.TrimSpace(*u.ThreadID)
+			cols = append(cols, "thread_id")
+		}
+		if u.ThreadURL != nil {
+			l.ThreadURL = strings.TrimSpace(*u.ThreadURL)
+			cols = append(cols, "thread_url")
+		}
+		if u.Paths != nil {
+			newPaths, err := validateScopedPaths(l.Repos, u.Paths, l.Sweep)
+			if err != nil {
+				return err
+			}
+			isTaskClaim := l.WorkItem > 0 && l.Sweep == ""
+			if err := checkReposFree(s, l.Repos, newPaths, isTaskClaim, l.ID); err != nil {
+				return err
+			}
+			wasWide := isRepoWide(l.Paths)
+			nowWide := isRepoWide(newPaths)
+			l.Paths = newPaths
+			cols = append(cols, "paths")
+			pathsChanged = true
+			if !isTaskClaim && l.Sweep == "" && wasWide != nowWide {
+				if _, err := s.Where("lease_id = ?", l.ID).Delete(&LeaseRepo{}); err != nil {
+					return err
+				}
+				if nowWide {
+					for _, repo := range l.Repos {
+						if _, err := s.Insert(&LeaseRepo{Repo: repo, LeaseID: l.ID}); err != nil {
+							return err
+						}
+					}
+				}
+			}
+		}
+		if len(cols) > 0 {
+			if _, err := s.ID(l.ID).Cols(cols...).Update(l); err != nil {
+				return err
+			}
+		}
+		if pathsChanged {
+			note := "paths: " + strings.Join(l.Paths, ", ")
+			if err := addLeaseEvent(s, l.ID, "scoped", note, l.PrsDone, l.PrsTotal); err != nil {
+				return err
+			}
+			if err := wakeUnblockedWaitersForRepos(s, owner.ID, l.Repos, "scope_narrowed", l.Branch, l.PRURL, "", time.Now().UTC()); err != nil {
+				return err
+			}
+		}
+		if err := syncLeaseCard(s, l); err != nil {
+			return err
+		}
+		lease = l
+		return addLeaseEvents(s, []*Lease{lease})
+	})
+	return lease, err
 }
 
 // takeLease holds repository keys for exclusive reservations or one item key for a task.
@@ -542,11 +795,23 @@ func ReportLeaseProgress(ctx context.Context, a *user.User, id int64, p *LeasePr
 // ReleaseLease ends a lease ("released", the default) or parks it in Review, where
 // its repos stay held until a later release. Releasing an ended lease does nothing.
 func ReleaseLease(ctx context.Context, a *user.User, id int64, state string) error {
+	return ReleaseLeaseWithOptions(ctx, a, id, &LeaseReleaseOptions{State: state})
+}
+
+// ReleaseLeaseWithOptions ends or reviews a lease and records optional branch/PR/merge metadata for waiters.
+func ReleaseLeaseWithOptions(ctx context.Context, a *user.User, id int64, opts *LeaseReleaseOptions) error {
+	if opts == nil {
+		opts = &LeaseReleaseOptions{}
+	}
+	state := strings.TrimSpace(opts.State)
 	if state == "" {
 		state = LeaseStateReleased
 	}
 	if state != LeaseStateReleased && state != LeaseStateReview {
 		return leaseInvalid(`state must be "released" or "review"`)
+	}
+	if opts.PRURL != "" && !isHTTPURL(strings.TrimSpace(opts.PRURL)) {
+		return leaseInvalid("pr_url must be an http(s) URL")
 	}
 	return leaseTx(ctx, a, func(s *xorm.Session, owner *user.User) error {
 		l, err := getOwnedLease(s, owner, id)
@@ -557,25 +822,47 @@ func ReleaseLease(ctx context.Context, a *user.User, id int64, state string) err
 			return nil
 		}
 		if state == LeaseStateReleased {
-			return endLease(s, l, LeaseStateReleased, time.Now())
+			return endLeaseWithMeta(s, l, LeaseStateReleased, time.Now().UTC(), opts.Branch, opts.PRURL, strings.TrimSpace(opts.MergedSHA))
 		}
-		return reviewLease(s, l)
+		return reviewLeaseWithMeta(s, l, opts.Branch, opts.PRURL)
 	})
 }
 
 // reviewLease parks a held lease in review; its repos stay held until it is released.
 func reviewLease(s *xorm.Session, l *Lease) error {
-	if l.State == LeaseStateReview {
-		return nil
+	return reviewLeaseWithMeta(s, l, "", "")
+}
+
+func reviewLeaseWithMeta(s *xorm.Session, l *Lease, branch, prURL string) error {
+	cols := []string{}
+	changedToReview := l.State != LeaseStateReview
+	if changedToReview {
+		l.State = LeaseStateReview
+		cols = append(cols, "state")
 	}
-	l.State = LeaseStateReview
-	if _, err := s.ID(l.ID).Cols("state").Update(l); err != nil {
-		return err
+	if b := strings.TrimSpace(branch); b != "" {
+		l.Branch = b
+		cols = append(cols, "branch")
 	}
-	if err := addLeaseEvent(s, l.ID, LeaseStateReview, "", l.PrsDone, l.PrsTotal); err != nil {
-		return err
+	if p := strings.TrimSpace(prURL); p != "" {
+		l.PRURL = p
+		cols = append(cols, "pr_url")
 	}
-	return syncLeaseCard(s, l)
+	if len(cols) > 0 {
+		if _, err := s.ID(l.ID).Cols(cols...).Update(l); err != nil {
+			return err
+		}
+	}
+	if changedToReview {
+		if err := addLeaseEvent(s, l.ID, LeaseStateReview, "", l.PrsDone, l.PrsTotal); err != nil {
+			return err
+		}
+		if err := syncLeaseCard(s, l); err != nil {
+			return err
+		}
+		return wakeWaitersForLease(s, l, LeaseStateReview, branch, prURL, "", time.Now().UTC())
+	}
+	return nil
 }
 
 // LeaseList is the answer of GET /leases: leases, or waiters for state=waiting.
@@ -597,11 +884,11 @@ func ListLeases(ctx context.Context, a *user.User, state string) (list *LeaseLis
 	err = leaseTx(ctx, a, func(s *xorm.Session, owner *user.User) error {
 		if state == LeaseStateWaiting {
 			list.Waiters = list.Waiters[:0]
-			if err := s.Where("owner_id = ?", owner.ID).OrderBy("id").Find(&list.Waiters); err != nil {
+			if err := s.Where("owner_id = ? AND (state = ? OR state = '')", owner.ID, WaiterStateWaiting).OrderBy("id").Find(&list.Waiters); err != nil {
 				return err
 			}
 			for _, w := range list.Waiters {
-				w.State = LeaseStateWaiting
+				normalizeWaiterDefaults(w)
 			}
 			return nil
 		}
@@ -614,6 +901,9 @@ func ListLeases(ctx context.Context, a *user.User, state string) (list *LeaseLis
 		}
 		if err := q.Find(&list.Leases); err != nil {
 			return err
+		}
+		for _, l := range list.Leases {
+			l.Paths = normalizedOrWildcard(l.Paths)
 		}
 		return addLeaseEvents(s, list.Leases)
 	})
@@ -641,13 +931,168 @@ func addLeaseEvents(s *xorm.Session, leases []*Lease) error {
 	return nil
 }
 
+func normalizeWaiterDefaults(w *LeaseWaiter) {
+	w.Paths = normalizedOrWildcard(w.Paths)
+	if w.State == "" {
+		w.State = WaiterStateWaiting
+	}
+	if w.WakeOn == "" {
+		w.WakeOn = WakeOnMerge
+	}
+}
+
+// hasActiveBlockerForWaiter reports whether any active lease or session still overlaps the waiter's scope.
+func hasActiveBlockerForWaiter(s *xorm.Session, w *LeaseWaiter, ignoreReviewLeases bool) (bool, error) {
+	wPaths := normalizedOrWildcard(w.Paths)
+	held, err := currentRepoLeases(s)
+	if err != nil {
+		return false, err
+	}
+	for _, l := range held {
+		if ignoreReviewLeases && l.State == LeaseStateReview {
+			continue
+		}
+		if reposIntersect(w.Repos, l.Repos) && PathsOverlap(wPaths, normalizedOrWildcard(l.Paths)) {
+			return true, nil
+		}
+	}
+	activeSessions := []*AgentSession{}
+	if err := s.Where("state = ?", AgentSessionStateActive).Find(&activeSessions); err != nil {
+		return false, err
+	}
+	for _, sess := range activeSessions {
+		if slices.Contains(w.Repos, sess.Repo) && PathsOverlap(wPaths, normalizedOrWildcard(sess.Paths)) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func markWaiterReady(s *xorm.Session, w *LeaseWaiter, reason, branch, prURL, sha string, at time.Time) error {
+	w.State = WaiterStateReadyToWake
+	w.WakeReason = reason
+	w.WakeBranch = strings.TrimSpace(branch)
+	w.WakePRURL = strings.TrimSpace(prURL)
+	w.WakeSHA = strings.TrimSpace(sha)
+	w.ReadyAt = &at
+	_, err := s.ID(w.ID).Cols("state", "wake_reason", "wake_branch", "wake_pr_url", "wake_sha", "ready_at").Update(w)
+	return err
+}
+
+func wakeWaitersForLease(s *xorm.Session, l *Lease, eventKind, branch, prURL, mergedSHA string, at time.Time) error {
+	waiters := []*LeaseWaiter{}
+	if err := s.Where("owner_id = ? AND (state = ? OR state = '')", l.OwnerID, WaiterStateWaiting).OrderBy("id").Find(&waiters); err != nil {
+		return err
+	}
+	lPaths := normalizedOrWildcard(l.Paths)
+	effBranch := firstNonEmpty(branch, l.Branch)
+	effPR := firstNonEmpty(prURL, l.PRURL)
+	reason := eventKind
+	if strings.TrimSpace(mergedSHA) != "" {
+		reason = "merged"
+	}
+	for _, w := range waiters {
+		normalizeWaiterDefaults(w)
+		if eventKind == LeaseStateReview && w.WakeOn != WakeOnReview {
+			continue
+		}
+		matched := false
+		if w.BlockedByLeaseID == l.ID {
+			matched = true
+		} else if w.BlockedByLeaseID == 0 && w.BlockedBySessionID == 0 &&
+			reposIntersect(w.Repos, l.Repos) && PathsOverlap(w.Paths, lPaths) {
+			blocked, err := hasActiveBlockerForWaiter(s, w, eventKind == LeaseStateReview)
+			if err != nil {
+				return err
+			}
+			matched = !blocked
+		}
+		if matched {
+			if err := markWaiterReady(s, w, reason, effBranch, effPR, mergedSHA, at); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func wakeWaitersForSession(s *xorm.Session, sess *AgentSession, eventKind, branch, prURL, mergedSHA string, at time.Time) error {
+	waiters := []*LeaseWaiter{}
+	if err := s.Where("owner_id = ? AND (state = ? OR state = '')", sess.OwnerID, WaiterStateWaiting).OrderBy("id").Find(&waiters); err != nil {
+		return err
+	}
+	sPaths := normalizedOrWildcard(sess.Paths)
+	effBranch := firstNonEmpty(branch, sess.Branch)
+	effPR := firstNonEmpty(prURL, sess.PRURL)
+	reason := eventKind
+	if strings.TrimSpace(mergedSHA) != "" {
+		reason = "merged"
+	}
+	for _, w := range waiters {
+		normalizeWaiterDefaults(w)
+		matched := false
+		if w.BlockedBySessionID == sess.ID {
+			matched = true
+		} else if w.BlockedByLeaseID == 0 && w.BlockedBySessionID == 0 &&
+			slices.Contains(w.Repos, sess.Repo) && PathsOverlap(w.Paths, sPaths) {
+			blocked, err := hasActiveBlockerForWaiter(s, w, false)
+			if err != nil {
+				return err
+			}
+			matched = !blocked
+		}
+		if matched {
+			if err := markWaiterReady(s, w, reason, effBranch, effPR, mergedSHA, at); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func wakeUnblockedWaitersForRepos(s *xorm.Session, ownerID int64, repos []string, reason, branch, prURL, sha string, at time.Time) error {
+	waiters := []*LeaseWaiter{}
+	if err := s.Where("owner_id = ? AND (state = ? OR state = '')", ownerID, WaiterStateWaiting).OrderBy("id").Find(&waiters); err != nil {
+		return err
+	}
+	for _, w := range waiters {
+		normalizeWaiterDefaults(w)
+		if w.BlockedByLeaseID != 0 || w.BlockedBySessionID != 0 || !reposIntersect(w.Repos, repos) {
+			continue
+		}
+		blocked, err := hasActiveBlockerForWaiter(s, w, false)
+		if err != nil {
+			return err
+		}
+		if !blocked {
+			if err := markWaiterReady(s, w, reason, branch, prURL, sha, at); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 // AddLeaseWaiter parks a request; it shows in the Waiting column.
 func AddLeaseWaiter(ctx context.Context, a *user.User, r *LeaseRequest) (waiter *LeaseWaiter, err error) {
 	if err := validateLeaseRequest(r, true); err != nil {
 		return nil, err
 	}
 	err = leaseTx(ctx, a, func(s *xorm.Session, owner *user.User) error {
-		waiter = &LeaseWaiter{OwnerID: owner.ID, Holder: r.Holder, Title: r.Title, Repos: r.Repos, ThreadURL: r.ThreadURL}
+		waiter = &LeaseWaiter{
+			OwnerID:            owner.ID,
+			Holder:             r.Holder,
+			Title:              r.Title,
+			Repos:              r.Repos,
+			Paths:              r.Paths,
+			ThreadID:           r.ThreadID,
+			ThreadURL:          r.ThreadURL,
+			BlockedByLeaseID:   r.BlockedByLeaseID,
+			BlockedBySessionID: r.BlockedBySessionID,
+			WakeOn:             r.WakeOn,
+			Note:               r.Note,
+			State:              WaiterStateWaiting,
+		}
 		if _, err := s.Insert(waiter); err != nil {
 			return err
 		}
@@ -660,9 +1105,84 @@ func AddLeaseWaiter(ctx context.Context, a *user.User, r *LeaseRequest) (waiter 
 			return err
 		}
 		waiter.TaskID = taskID
-		waiter.State = LeaseStateWaiting
 		_, err = s.ID(waiter.ID).Cols("task_id").Update(waiter)
 		return err
+	})
+	return waiter, err
+}
+
+// ListLeaseWaiters lists waiters by state (waiting, ready_to_wake, notified, or all), optionally filtered by repo/thread.
+func ListLeaseWaiters(ctx context.Context, a *user.User, state, repo, threadID string) (waiters []*LeaseWaiter, err error) {
+	state = strings.TrimSpace(state)
+	if state == "" {
+		state = WaiterStateWaiting
+	}
+	if state != WaiterStateWaiting && state != WaiterStateReadyToWake && state != WaiterStateNotified && state != "all" {
+		return nil, leaseInvalid(`state must be "waiting", "ready_to_wake", "notified" or "all"`)
+	}
+	repo = strings.TrimSpace(repo)
+	threadID = strings.TrimSpace(threadID)
+	waiters = []*LeaseWaiter{}
+	err = leaseTx(ctx, a, func(s *xorm.Session, owner *user.User) error {
+		found := []*LeaseWaiter{}
+		q := s.Where("owner_id = ?", owner.ID)
+		switch state {
+		case WaiterStateWaiting:
+			q = q.And("(state = ? OR state = '')", WaiterStateWaiting)
+		case WaiterStateReadyToWake, WaiterStateNotified:
+			q = q.And("state = ?", state)
+		}
+		if threadID != "" {
+			q = q.And("thread_id = ?", threadID)
+		}
+		if err := q.OrderBy("id").Find(&found); err != nil {
+			return err
+		}
+		out := make([]*LeaseWaiter, 0, len(found))
+		for _, w := range found {
+			normalizeWaiterDefaults(w)
+			if repo != "" && !slices.Contains(w.Repos, repo) {
+				continue
+			}
+			out = append(out, w)
+		}
+		waiters = out
+		return nil
+	})
+	return waiters, err
+}
+
+// MarkWaiterNotified idempotently marks a waiter notified and removes its Waiting card.
+func MarkWaiterNotified(ctx context.Context, a *user.User, id int64) (waiter *LeaseWaiter, err error) {
+	err = leaseTx(ctx, a, func(s *xorm.Session, owner *user.User) error {
+		w := &LeaseWaiter{}
+		has, err := s.ID(id).Get(w)
+		if err != nil {
+			return err
+		}
+		if !has || w.OwnerID != owner.ID {
+			return ErrLeaseNotFound
+		}
+		normalizeWaiterDefaults(w)
+		if w.State != WaiterStateNotified {
+			now := time.Now().UTC()
+			w.State = WaiterStateNotified
+			w.NotifiedAt = &now
+			if _, err := s.ID(w.ID).Cols("state", "notified_at").Update(w); err != nil {
+				return err
+			}
+			if w.TaskID != 0 {
+				if exists, err := s.ID(w.TaskID).Exist(&Task{}); err != nil {
+					return err
+				} else if exists {
+					if err := (&Task{ID: w.TaskID}).Delete(s, owner); err != nil {
+						return err
+					}
+				}
+			}
+		}
+		waiter = w
+		return nil
 	})
 	return waiter, err
 }
@@ -876,7 +1396,26 @@ func threadLink(u string) string {
 }
 
 func waiterDescription(w *LeaseWaiter) string {
-	return "<p>Waiting: " + html.EscapeString(w.Holder) + "</p><p>Repos: " + repoTags(w.Repos) + "</p>" + threadLink(w.ThreadURL)
+	var b strings.Builder
+	b.WriteString("<p>Waiting: " + html.EscapeString(w.Holder) + "</p>")
+	b.WriteString("<p>Repos: " + repoTags(w.Repos) + "</p>")
+	if len(w.Paths) > 0 && !isRepoWide(w.Paths) {
+		b.WriteString("<p>Paths: " + repoTags(w.Paths) + "</p>")
+	}
+	if w.WakeOn != "" {
+		b.WriteString("<p>Wake on: <code>" + html.EscapeString(w.WakeOn) + "</code></p>")
+	}
+	if w.BlockedByLeaseID != 0 {
+		b.WriteString(fmt.Sprintf("<p>Waiting on lease: <code>#%d</code></p>", w.BlockedByLeaseID))
+	}
+	if w.BlockedBySessionID != 0 {
+		b.WriteString(fmt.Sprintf("<p>Waiting on session: <code>#%d</code></p>", w.BlockedBySessionID))
+	}
+	if w.Note != "" {
+		b.WriteString("<p>Note: " + html.EscapeString(w.Note) + "</p>")
+	}
+	b.WriteString(threadLink(w.ThreadURL))
+	return b.String()
 }
 
 func leaseDescription(s *xorm.Session, l *Lease) (string, error) {
@@ -887,6 +1426,16 @@ func leaseDescription(s *xorm.Session, l *Lease) (string, error) {
 	var b strings.Builder
 	b.WriteString("<p>Holder: " + html.EscapeString(l.Holder) + "</p>")
 	b.WriteString("<p>Repos: " + repoTags(l.Repos) + "</p>")
+	if len(l.Paths) > 0 && !isRepoWide(l.Paths) {
+		b.WriteString("<p>Paths: " + repoTags(l.Paths) + "</p>")
+	}
+	if l.Branch != "" {
+		b.WriteString("<p>Branch: <code>" + html.EscapeString(l.Branch) + "</code></p>")
+	}
+	if l.PRURL != "" {
+		e := html.EscapeString(l.PRURL)
+		b.WriteString(`<p>PR: <a href="` + e + `">` + e + `</a></p>`)
+	}
 	if l.Sweep != "" {
 		b.WriteString("<p>Sweep: <code>" + html.EscapeString(string(l.Sweep)) + "</code></p>")
 	}

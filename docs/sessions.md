@@ -10,14 +10,14 @@ permission group (`read_all`, `create`, `renew`, `progress`, `delete`), so exist
 without regeneration.
 
 ```
-POST   /sessions                             {holder, title, repo, branch?, paths[], thread_id?, thread_url?, ttl_minutes?=120}
-  201  AgentSession + overlaps[] (overlapping sessions, task claims and explicit reservations in the repository)
+POST   /sessions                             {holder, title, repo, branch?, pr_url?, paths[], thread_id?, thread_url?, ttl_minutes?=120}
+  201  AgentSession + overlaps[] (overlapping sessions and leases/claims in the repository, filtered by path overlap)
 GET    /sessions?state=active|done|all&repo=<r>&paths=<p1,p2>
   200  [AgentSession...]
 GET    /sessions/{id}                        200 AgentSession (with handoffs[])
-PATCH  /sessions/{id}                        {title?, branch?, paths?, thread_id?, thread_url?, ttl_minutes?=120}
-  200  AgentSession (refreshes last_heartbeat_at and expires_at; returns updated overlaps[])
-DELETE /sessions/{id}?force=true             204 (409 with open_handoffs[] if open handoffs remain and force!=true)
+PATCH  /sessions/{id}                        {title?, branch?, pr_url?, paths?, thread_id?, thread_url?, ttl_minutes?=120}
+  200  AgentSession (refreshes last_heartbeat_at and expires_at; narrows scope and wakes unblocked waiters; returns updated overlaps[])
+DELETE /sessions/{id}?force=true             {branch?, pr_url?, merged_sha?, note?} -> 204 (409 with open_handoffs[] if open handoffs remain and force!=true; transitions matching waiters to ready_to_wake)
 
 GET    /sessions/{id}/handoffs?status=open|done|released
   200  [SessionHandoff...]

@@ -12,15 +12,18 @@ Auth: `Authorization: Bearer <vikunja API token>` whose permissions include only
 All times RFC 3339 UTC. Repo names are bare GitHub names (`home-microservices`); `*` is refused, the client expands "all".
 
 ```
-POST   /leases                {holder, title, repos[], sweep?, ttl_minutes?=240, thread_url?}
-  201  {id, holder, title, repos[], sweep, expires_at, created_at, ...}
-  409  {conflicts: [{repo, lease_id, holder, title, expires_at}]}   all-or-nothing, nothing taken
-  400  {message}  empty repos, duplicate repos, bad repo name, ttl > 480, bad thread_url or sweep
+POST   /leases                {holder, title, repos[], paths[]?, branch?, pr_url?, sweep?, ttl_minutes?=240, thread_id?, thread_url?}
+  201  {id, holder, title, repos[], paths[], branch?, pr_url?, sweep, thread_id?, expires_at, created_at, ...}
+  409  {conflicts: [{repo, lease_id, holder, title, paths?, branch?, thread_id?, thread_url?, expires_at}]}   all-or-nothing, nothing taken
+  400  {message}  empty repos, duplicate repos, bad repo name, multi-repo/sweep paths, ttl > 480, bad pr_url/thread_url or sweep
+PATCH  /leases/{id}           {paths[]?, branch?, pr_url?, thread_id?, thread_url?, title?}   200 lease   409 widened conflict   404/410
 POST   /leases/{id}/renew     {ttl_minutes?=240}   200 lease   404 unknown   410 already released/lapsed
 POST   /leases/{id}/progress  {note, prs_done?, prs_total?}   200 lease (appends to the timeline)   404/410 as renew
-DELETE /leases/{id}           {state?: "released"|"review"}  204  ("review": repos stay held until a later DELETE)
+DELETE /leases/{id}           {state?: "released"|"review", branch?, pr_url?, merged_sha?, note?}  204  ("review": repos stay held until a later DELETE; matching waiters transition to ready_to_wake)
 GET    /leases?state=active|waiting|done   200 [lease...] (active includes review; done is the last 100)
-POST   /leases/waiters        {holder, title, repos[], thread_url?}   201 {id, ...}
+GET    /leases/waiters?state=waiting|ready_to_wake|notified|all&repo=<r>&thread_id=<t>   200 [waiter...]
+POST   /leases/waiters        {holder, title, repos[], paths[]?, thread_id?, thread_url?, blocked_by_lease_id?, blocked_by_session_id?, wake_on?="merge"|"review", note?}   201 {id, ...}
+POST   /leases/waiters/{id}/notified   200 waiter (idempotently marks notified and clears the Waiting card)
 DELETE /leases/waiters/{id}   204   404 unknown
 ```
 
@@ -48,9 +51,14 @@ Token permissions (group `leases`): `read_all`, `create`, `renew`, `progress`, `
   racing acquire that took a repo first is retried, so the loser of a race gets a 409.
 - A lease lapses at its end, however late a call notices: its `ended_at` and its `lapsed` event carry its
   `expires_at`.
-- Explicit reservations take a key per repository. Task claims take a key per work item so separate tasks
-  can proceed in parallel. The active lease list records the repositories for both. New reservations exclude
-  all other work on those repositories. Task claims exclude other owners of that item.
+- Explicit reservations can be whole-repo (`paths: ["*"]`, default) or feature/path-scoped on a single non-sweep
+  repository (`paths: ["nexusv2/web/js/chats"]`). Disjoint path scopes in one repository coexist; overlapping scopes
+  return `409` with the holder's `paths`, `branch`, and `thread_id`. `PATCH /leases/{id}` lets a holder narrow its
+  scope live, waking any waiter whose paths are no longer blocked.
+- Waiters default to `wake_on: "merge"` (waking when their blocker releases, ends, or lapses—or on `scope_narrowed`).
+  Setting `wake_on: "review"` wakes as soon as the blocker enters Review. Waiters transition atomically from `waiting`
+  to `ready_to_wake` (carrying `wake_reason`, `wake_branch`, `wake_pr_url`, `wake_sha`), and T3 clients mark them
+  `notified` via `POST /leases/waiters/{id}/notified` after waking the peer thread.
 - The transaction serializes the availability check and the write. SQLite serializes writers directly.
   MySQL and PostgreSQL use a temporary unique key in `lease_repos` until the transaction commits.
 - The board: the owner's project "Agent leases" (made on first use, kanban first) with buckets Waiting, Leased,

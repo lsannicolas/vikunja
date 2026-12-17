@@ -57,6 +57,7 @@ type AgentSession struct {
 	Title           string     `xorm:"text not null" json:"title"`
 	Repo            string     `xorm:"varchar(250) not null index" json:"repo"`
 	Branch          string     `xorm:"varchar(250) not null default ''" json:"branch"`
+	PRURL           string     `xorm:"text null 'pr_url'" json:"pr_url,omitempty"`
 	Paths           []string   `xorm:"json not null" json:"paths"`
 	ThreadID        string     `xorm:"varchar(250) not null default '' 'thread_id'" json:"thread_id"`
 	ThreadURL       string     `xorm:"text null 'thread_url'" json:"thread_url"`
@@ -100,6 +101,7 @@ type SessionOverlap struct {
 	Title           string    `json:"title"`
 	Repo            string    `json:"repo"`
 	Branch          string    `json:"branch,omitempty"`
+	PRURL           string    `json:"pr_url,omitempty"`
 	Paths           []string  `json:"paths"`
 	ThreadID        string    `json:"thread_id,omitempty"`
 	ThreadURL       string    `json:"thread_url,omitempty"`
@@ -113,6 +115,7 @@ type AgentSessionRequest struct {
 	Title      string   `json:"title"`
 	Repo       string   `json:"repo"`
 	Branch     string   `json:"branch"`
+	PRURL      string   `json:"pr_url"`
 	Paths      []string `json:"paths"`
 	ThreadID   string   `json:"thread_id"`
 	ThreadURL  string   `json:"thread_url"`
@@ -123,10 +126,19 @@ type AgentSessionRequest struct {
 type AgentSessionUpdate struct {
 	Title      *string  `json:"title"`
 	Branch     *string  `json:"branch"`
+	PRURL      *string  `json:"pr_url"`
 	Paths      []string `json:"paths"`
 	ThreadID   *string  `json:"thread_id"`
 	ThreadURL  *string  `json:"thread_url"`
 	TTLMinutes int      `json:"ttl_minutes"`
+}
+
+// SessionEndOptions is the optional JSON body of DELETE /sessions/:id.
+type SessionEndOptions struct {
+	Branch    string `json:"branch"`
+	PRURL     string `json:"pr_url"`
+	MergedSHA string `json:"merged_sha"`
+	Note      string `json:"note"`
 }
 
 // SessionHandoffRequest is the body of POST /sessions/:id/handoffs.
@@ -245,6 +257,9 @@ func lapseAgentSessions(s *xorm.Session, now time.Time) error {
 		if _, err := s.ID(sess.ID).Cols("state", "ended_at").Update(sess); err != nil {
 			return err
 		}
+		if err := wakeWaitersForSession(s, sess, AgentSessionStateLapsed, "", "", "", at); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -281,6 +296,7 @@ func findSessionOverlaps(s *xorm.Session, repo string, paths []string, excludeSe
 				Title:           o.Title,
 				Repo:            o.Repo,
 				Branch:          o.Branch,
+				PRURL:           o.PRURL,
 				Paths:           o.Paths,
 				ThreadID:        o.ThreadID,
 				ThreadURL:       o.ThreadURL,
@@ -290,13 +306,17 @@ func findSessionOverlaps(s *xorm.Session, repo string, paths []string, excludeSe
 		}
 	}
 
-	// 2. Announce all work on this repository, including simultaneous task claims.
+	// 2. Announce active leases/claims in this repository whose path scope overlaps.
 	held, err := currentRepoLeases(s)
 	if err != nil {
 		return nil, err
 	}
 	for _, l := range held {
 		if slices.Contains(l.Repos, repo) {
+			lPaths := normalizedOrWildcard(l.Paths)
+			if !PathsOverlap(paths, lPaths) {
+				continue
+			}
 			hb := l.UpdatedAt
 			if hb.IsZero() {
 				hb = l.CreatedAt
@@ -307,7 +327,10 @@ func findSessionOverlaps(s *xorm.Session, repo string, paths []string, excludeSe
 				Holder:          l.Holder,
 				Title:           l.Title,
 				Repo:            repo,
-				Paths:           []string{"*"},
+				Branch:          l.Branch,
+				PRURL:           l.PRURL,
+				Paths:           lPaths,
+				ThreadID:        l.ThreadID,
 				ThreadURL:       l.ThreadURL,
 				LastHeartbeatAt: hb,
 				ExpiresAt:       l.ExpiresAt,
@@ -323,6 +346,7 @@ func StartAgentSession(ctx context.Context, a *user.User, r *AgentSessionRequest
 	r.Title = strings.TrimSpace(r.Title)
 	r.Repo = strings.TrimSpace(r.Repo)
 	r.Branch = strings.TrimSpace(r.Branch)
+	r.PRURL = strings.TrimSpace(r.PRURL)
 	r.ThreadID = strings.TrimSpace(r.ThreadID)
 	r.ThreadURL = strings.TrimSpace(r.ThreadURL)
 	if r.Holder == "" || len(r.Holder) > 250 {
@@ -333,6 +357,9 @@ func StartAgentSession(ctx context.Context, a *user.User, r *AgentSessionRequest
 	}
 	if !leaseRepoName.MatchString(r.Repo) {
 		return nil, leaseInvalid("repo %q is not a bare GitHub repository name", r.Repo)
+	}
+	if r.PRURL != "" && !isHTTPURL(r.PRURL) {
+		return nil, leaseInvalid("pr_url must be an http(s) URL")
 	}
 	if r.ThreadURL != "" && !isHTTPURL(r.ThreadURL) {
 		return nil, leaseInvalid("thread_url must be an http(s) URL")
@@ -357,6 +384,7 @@ func StartAgentSession(ctx context.Context, a *user.User, r *AgentSessionRequest
 			Title:           r.Title,
 			Repo:            r.Repo,
 			Branch:          r.Branch,
+			PRURL:           r.PRURL,
 			Paths:           paths,
 			ThreadID:        r.ThreadID,
 			ThreadURL:       r.ThreadURL,
@@ -469,6 +497,9 @@ func UpdateAgentSession(ctx context.Context, a *user.User, id int64, u *AgentSes
 			return nil, err
 		}
 	}
+	if u.PRURL != nil && strings.TrimSpace(*u.PRURL) != "" && !isHTTPURL(strings.TrimSpace(*u.PRURL)) {
+		return nil, leaseInvalid("pr_url must be an http(s) URL")
+	}
 	if u.ThreadURL != nil && strings.TrimSpace(*u.ThreadURL) != "" && !isHTTPURL(strings.TrimSpace(*u.ThreadURL)) {
 		return nil, leaseInvalid("thread_url must be an http(s) URL")
 	}
@@ -509,6 +540,10 @@ func UpdateAgentSession(ctx context.Context, a *user.User, id int64, u *AgentSes
 			sess.Branch = strings.TrimSpace(*u.Branch)
 			cols = append(cols, "branch")
 		}
+		if u.PRURL != nil {
+			sess.PRURL = strings.TrimSpace(*u.PRURL)
+			cols = append(cols, "pr_url")
+		}
 		if paths != nil {
 			sess.Paths = paths
 			cols = append(cols, "paths")
@@ -523,6 +558,11 @@ func UpdateAgentSession(ctx context.Context, a *user.User, id int64, u *AgentSes
 		}
 		if _, err := s.ID(sess.ID).Cols(cols...).Update(sess); err != nil {
 			return err
+		}
+		if paths != nil {
+			if err := wakeUnblockedWaitersForRepos(s, owner.ID, []string{sess.Repo}, "scope_narrowed", sess.Branch, sess.PRURL, "", now); err != nil {
+				return err
+			}
 		}
 		handoffs, err := loadSessionHandoffs(s, sess.ID, "")
 		if err != nil {
@@ -542,11 +582,19 @@ func UpdateAgentSession(ctx context.Context, a *user.User, id int64, u *AgentSes
 
 // EndAgentSession closes an active session; refuses with ErrSessionOpenHandoffs unless force is true.
 func EndAgentSession(ctx context.Context, a *user.User, id int64, force bool) error {
+	return EndAgentSessionWithOptions(ctx, a, id, force, nil)
+}
+
+// EndAgentSessionWithOptions closes an active session and transitions matching waiters to ready_to_wake.
+func EndAgentSessionWithOptions(ctx context.Context, a *user.User, id int64, force bool, opts *SessionEndOptions) error {
+	if opts == nil {
+		opts = &SessionEndOptions{}
+	}
+	if opts.PRURL != "" && !isHTTPURL(strings.TrimSpace(opts.PRURL)) {
+		return leaseInvalid("pr_url must be an http(s) URL")
+	}
 	return leaseTx(ctx, a, func(s *xorm.Session, owner *user.User) error {
 		now := time.Now().UTC()
-		if err := lapseAgentSessions(s, now); err != nil {
-			return err
-		}
 		sess := &AgentSession{}
 		has, err := s.Where("id = ? AND owner_id = ?", id, owner.ID).Get(sess)
 		if err != nil {
@@ -569,8 +617,19 @@ func EndAgentSession(ctx context.Context, a *user.User, id int64, force bool) er
 		}
 		sess.State = AgentSessionStateEnded
 		sess.EndedAt = &now
-		_, err = s.ID(sess.ID).Cols("state", "ended_at").Update(sess)
-		return err
+		cols := []string{"state", "ended_at"}
+		if b := strings.TrimSpace(opts.Branch); b != "" {
+			sess.Branch = b
+			cols = append(cols, "branch")
+		}
+		if p := strings.TrimSpace(opts.PRURL); p != "" {
+			sess.PRURL = p
+			cols = append(cols, "pr_url")
+		}
+		if _, err := s.ID(sess.ID).Cols(cols...).Update(sess); err != nil {
+			return err
+		}
+		return wakeWaitersForSession(s, sess, AgentSessionStateEnded, opts.Branch, opts.PRURL, strings.TrimSpace(opts.MergedSHA), now)
 	})
 }
 

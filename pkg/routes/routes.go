@@ -515,8 +515,11 @@ func registerAPIRoutesV2(e *echo.Echo, a *echo.Group, noAuthRateLimit, refreshRa
 func registerAgentRoutes(a *echo.Group) {
 	a.GET("/leases", apiv1.ListLeases)
 	a.POST("/leases", apiv1.AcquireLease)
+	a.GET("/leases/waiters", apiv1.ListLeaseWaiters)
 	a.POST("/leases/waiters", apiv1.AddLeaseWaiter)
+	a.POST("/leases/waiters/:id/notified", apiv1.MarkWaiterNotified)
 	a.DELETE("/leases/waiters/:id", apiv1.RemoveLeaseWaiter)
+	a.PATCH("/leases/:id", apiv1.UpdateLease)
 	a.POST("/leases/:id/renew", apiv1.RenewLease)
 	a.POST("/leases/:id/progress", apiv1.LeaseProgress)
 	a.DELETE("/leases/:id", apiv1.ReleaseLease)
