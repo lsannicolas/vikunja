@@ -220,14 +220,11 @@ func FinishWork(c *echo.Context) error {
 	if err != nil {
 		return err
 	}
-	body := struct {
-		State string `json:"state"`
-		Note  string `json:"note"`
-	}{}
-	if err := readLeaseBody(c, &body); err != nil {
+	opts := &models.WorkFinishOptions{}
+	if err := readLeaseBody(c, opts); err != nil {
 		return leaseFail(c, err)
 	}
-	item, err := models.FinishWorkItem(c.Request().Context(), u, c.Param("ref"), body.State, body.Note)
+	item, err := models.FinishWorkItemWithOptions(c.Request().Context(), u, c.Param("ref"), opts)
 	if err != nil {
 		return leaseFail(c, err)
 	}

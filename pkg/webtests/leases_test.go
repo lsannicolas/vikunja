@@ -88,4 +88,12 @@ func TestLeaseTokenPermission(t *testing.T) {
 	// A token without the group cannot touch leases.
 	res = do(http.MethodGet, "/api/v1/leases", "", "tk_readonly_tasks_user1_00000000abcd1234")
 	assert.Equal(t, http.StatusUnauthorized, res.Code)
+
+	// New scope-update and waiter-wake routes work under the existing leases token group.
+	res = do(http.MethodPost, "/api/v1/leases", `{"holder":"T3 a","title":"sparks","repos":["nexus"],"paths":["nexusv2/web/js/chats"],"thread_id":"t-a","branch":"feat/sparks"}`, tok.Token)
+	require.Equal(t, http.StatusCreated, res.Code, res.Body.String())
+	assert.Contains(t, res.Body.String(), `"paths":["nexusv2/web/js/chats"]`)
+
+	res = do(http.MethodGet, "/api/v1/leases/waiters?state=ready_to_wake", "", tok.Token)
+	assert.Equal(t, http.StatusOK, res.Code, res.Body.String())
 }

@@ -300,3 +300,161 @@ func TestLeaseBoardLimit(t *testing.T) {
 	require.NoError(t, err, "the lapse must not fail the call")
 	assert.Equal(t, leaseBucketLeased, cardBucket(t, sleepy.TaskID))
 }
+
+func TestFeatureScopedLeasesAndScopeNarrowing(t *testing.T) {
+	db.LoadAndAssertFixtures(t)
+	ctx := t.Context()
+
+	sparks, err := AcquireLease(ctx, leaseUser, &LeaseRequest{
+		Holder:   "T3 thread-sparks",
+		Title:    "Refactor sparks",
+		Repos:    []string{"nexus"},
+		Paths:    []string{"nexusv2/web/js/chats/sparks.js"},
+		Branch:   "feat/sparks-wheel",
+		ThreadID: "thread-sparks",
+	})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"nexusv2/web/js/chats/sparks.js"}, sparks.Paths)
+	assert.Equal(t, "thread-sparks", sparks.ThreadID)
+
+	// Disjoint feature in the same repo proceeds without conflict.
+	areas, err := AcquireLease(ctx, leaseUser, &LeaseRequest{
+		Holder:   "T3 thread-areas",
+		Title:    "Areas nav",
+		Repos:    []string{"nexus"},
+		Paths:    []string{"nexusv2/web/js/areas"},
+		Branch:   "feat/areas-nav",
+		ThreadID: "thread-areas",
+	})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"nexusv2/web/js/areas"}, areas.Paths)
+
+	// Overlapping subpath conflicts and reports peer thread_id, branch, and paths.
+	_, err = AcquireLease(ctx, leaseUser, &LeaseRequest{
+		Holder: "T3 thread-other",
+		Title:  "Sparks follow-up",
+		Repos:  []string{"nexus"},
+		Paths:  []string{"nexusv2/web/js/chats"},
+	})
+	var conflict *ErrLeaseConflict
+	require.ErrorAs(t, err, &conflict)
+	require.Len(t, conflict.Conflicts, 1)
+	assert.Equal(t, "thread-sparks", conflict.Conflicts[0].ThreadID)
+	assert.Equal(t, "feat/sparks-wheel", conflict.Conflicts[0].Branch)
+	assert.Equal(t, []string{"nexusv2/web/js/chats/sparks.js"}, conflict.Conflicts[0].Paths)
+
+	// Narrowing a whole-repo lease frees sibling features and wakes waiters.
+	require.NoError(t, ReleaseLease(ctx, leaseUser, sparks.ID, ""))
+	require.NoError(t, ReleaseLease(ctx, leaseUser, areas.ID, ""))
+
+	wide, err := AcquireLease(ctx, leaseUser, &LeaseRequest{
+		Holder:   "T3 thread-wide",
+		Title:    "Initially wide nexus work",
+		Repos:    []string{"nexus"},
+		ThreadID: "thread-wide",
+	})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"*"}, wide.Paths)
+
+	w, err := AddLeaseWaiter(ctx, leaseUser, &LeaseRequest{
+		Holder:   "T3 thread-waiter",
+		Title:    "Update sparks",
+		Repos:    []string{"nexus"},
+		Paths:    []string{"nexusv2/web/js/chats/sparks.js"},
+		ThreadID: "thread-waiter",
+	})
+	require.NoError(t, err)
+	assert.Equal(t, WaiterStateWaiting, w.State)
+	assert.Equal(t, WakeOnMerge, w.WakeOn)
+
+	narrowed, err := UpdateLease(ctx, leaseUser, wide.ID, &LeaseUpdate{
+		Paths: []string{"nexusv2/web/js/wheels.js"},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"nexusv2/web/js/wheels.js"}, narrowed.Paths)
+
+	ready, err := ListLeaseWaiters(ctx, leaseUser, WaiterStateReadyToWake, "nexus", "thread-waiter")
+	require.NoError(t, err)
+	require.Len(t, ready, 1)
+	assert.Equal(t, "scope_narrowed", ready[0].WakeReason)
+
+	acked, err := MarkWaiterNotified(ctx, leaseUser, w.ID)
+	require.NoError(t, err)
+	assert.Equal(t, WaiterStateNotified, acked.State)
+	assert.NotNil(t, acked.NotifiedAt)
+
+	// Idempotent re-ack stays notified and ready_to_wake list is now empty.
+	acked2, err := MarkWaiterNotified(ctx, leaseUser, w.ID)
+	require.NoError(t, err)
+	assert.Equal(t, WaiterStateNotified, acked2.State)
+	ready, err = ListLeaseWaiters(ctx, leaseUser, WaiterStateReadyToWake, "nexus", "")
+	require.NoError(t, err)
+	assert.Empty(t, ready)
+}
+
+func TestWaiterWakesOnMergeByDefaultAndReviewWhenOptedIn(t *testing.T) {
+	db.LoadAndAssertFixtures(t)
+	ctx := t.Context()
+
+	lease, err := AcquireLease(ctx, leaseUser, &LeaseRequest{
+		Holder:   "T3 thread-driver",
+		Title:    "Sparks wheel",
+		Repos:    []string{"nexus"},
+		Paths:    []string{"nexusv2/web/js/chats/sparks.js"},
+		Branch:   "feat/sparks-wheel",
+		ThreadID: "thread-driver",
+	})
+	require.NoError(t, err)
+
+	waitMerge, err := AddLeaseWaiter(ctx, leaseUser, &LeaseRequest{
+		Holder:           "T3 thread-merge-waiter",
+		Title:            "Wait for merge",
+		Repos:            []string{"nexus"},
+		Paths:            []string{"nexusv2/web/js/chats/sparks.js"},
+		ThreadID:         "thread-merge-waiter",
+		BlockedByLeaseID: lease.ID,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, WakeOnMerge, waitMerge.WakeOn)
+
+	waitReview, err := AddLeaseWaiter(ctx, leaseUser, &LeaseRequest{
+		Holder:           "T3 thread-review-waiter",
+		Title:            "Wait for review",
+		Repos:            []string{"nexus"},
+		Paths:            []string{"nexusv2/web/js/chats/sparks.js"},
+		ThreadID:         "thread-review-waiter",
+		BlockedByLeaseID: lease.ID,
+		WakeOn:           WakeOnReview,
+	})
+	require.NoError(t, err)
+
+	// Moving to review wakes only the wake_on=review waiter.
+	require.NoError(t, ReleaseLeaseWithOptions(ctx, leaseUser, lease.ID, &LeaseReleaseOptions{
+		State:  LeaseStateReview,
+		Branch: "feat/sparks-wheel",
+		PRURL:  "https://github.com/lsannicolas/nexus/pull/999",
+	}))
+
+	ready, err := ListLeaseWaiters(ctx, leaseUser, WaiterStateReadyToWake, "nexus", "")
+	require.NoError(t, err)
+	require.Len(t, ready, 1)
+	assert.Equal(t, waitReview.ID, ready[0].ID)
+	assert.Equal(t, LeaseStateReview, ready[0].WakeReason)
+	assert.Equal(t, "feat/sparks-wheel", ready[0].WakeBranch)
+	assert.Equal(t, "https://github.com/lsannicolas/nexus/pull/999", ready[0].WakePRURL)
+
+	// Releasing with merged_sha wakes the default wake_on=merge waiter.
+	require.NoError(t, ReleaseLeaseWithOptions(ctx, leaseUser, lease.ID, &LeaseReleaseOptions{
+		State:     LeaseStateReleased,
+		Branch:    "feat/sparks-wheel",
+		PRURL:     "https://github.com/lsannicolas/nexus/pull/999",
+		MergedSHA: "abcdef1234567890",
+	}))
+
+	ready, err = ListLeaseWaiters(ctx, leaseUser, WaiterStateReadyToWake, "nexus", "thread-merge-waiter")
+	require.NoError(t, err)
+	require.Len(t, ready, 1)
+	assert.Equal(t, waitMerge.ID, ready[0].ID)
+	assert.Equal(t, "merged", ready[0].WakeReason)
+	assert.Equal(t, "abcdef1234567890", ready[0].WakeSHA)
+}

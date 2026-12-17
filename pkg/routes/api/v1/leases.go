@@ -139,6 +139,39 @@ func RenewLease(c *echo.Context) error {
 	return c.JSON(http.StatusOK, l)
 }
 
+// UpdateLease narrows/updates a held lease's paths, branch, PR URL, thread metadata, or title.
+// @Summary Update a held lease's scope or metadata
+// @tags leases
+// @Accept json
+// @Produce json
+// @Security JWTKeyAuth
+// @Param id path int true "Lease ID"
+// @Success 200 {object} models.Lease
+// @Failure 400 {object} models.Message "Bad input"
+// @Failure 404 {object} models.Message "Unknown lease"
+// @Failure 409 {object} models.ErrLeaseConflict "Widened scope conflicts with another lease"
+// @Failure 410 {object} models.Message "Already released or lapsed"
+// @Router /leases/{id} [patch]
+func UpdateLease(c *echo.Context) error {
+	u, err := user.GetCurrentUser(c)
+	if err != nil {
+		return err
+	}
+	id, err := leaseID(c)
+	if err != nil {
+		return leaseFail(c, err)
+	}
+	body := &models.LeaseUpdate{}
+	if err := readLeaseBody(c, body); err != nil {
+		return leaseFail(c, err)
+	}
+	l, err := models.UpdateLease(c.Request().Context(), u, id, body)
+	if err != nil {
+		return leaseFail(c, err)
+	}
+	return c.JSON(http.StatusOK, l)
+}
+
 // LeaseProgress appends a note to a lease's timeline.
 // @Summary Report progress on a lease
 // @tags leases
@@ -186,13 +219,11 @@ func ReleaseLease(c *echo.Context) error {
 	if err != nil {
 		return leaseFail(c, err)
 	}
-	body := struct {
-		State string `json:"state"`
-	}{State: c.QueryParam("state")}
-	if err := readLeaseBody(c, &body); err != nil {
+	opts := &models.LeaseReleaseOptions{State: c.QueryParam("state")}
+	if err := readLeaseBody(c, opts); err != nil {
 		return leaseFail(c, err)
 	}
-	if err := models.ReleaseLease(c.Request().Context(), u, id, body.State); err != nil {
+	if err := models.ReleaseLeaseWithOptions(c.Request().Context(), u, id, opts); err != nil {
 		return leaseFail(c, err)
 	}
 	return c.NoContent(http.StatusNoContent)
@@ -220,6 +251,53 @@ func ListLeases(c *echo.Context) error {
 		return c.JSON(http.StatusOK, list.Waiters)
 	}
 	return c.JSON(http.StatusOK, list.Leases)
+}
+
+// ListLeaseWaiters lists parked, ready_to_wake, notified, or all waiters.
+// @Summary List lease waiters
+// @tags leases
+// @Produce json
+// @Security JWTKeyAuth
+// @Param state query string false "waiting (default), ready_to_wake, notified or all"
+// @Param repo query string false "filter by repository"
+// @Param thread_id query string false "filter by thread_id"
+// @Success 200 {array} models.LeaseWaiter
+// @Router /leases/waiters [get]
+func ListLeaseWaiters(c *echo.Context) error {
+	u, err := user.GetCurrentUser(c)
+	if err != nil {
+		return err
+	}
+	list, err := models.ListLeaseWaiters(c.Request().Context(), u, c.QueryParam("state"), c.QueryParam("repo"), c.QueryParam("thread_id"))
+	if err != nil {
+		return leaseFail(c, err)
+	}
+	return c.JSON(http.StatusOK, list)
+}
+
+// MarkWaiterNotified idempotently marks a waiter notified and clears its Waiting card.
+// @Summary Mark a lease waiter notified
+// @tags leases
+// @Produce json
+// @Security JWTKeyAuth
+// @Param id path int true "Waiter ID"
+// @Success 200 {object} models.LeaseWaiter
+// @Failure 404 {object} models.Message "Unknown waiter"
+// @Router /leases/waiters/{id}/notified [post]
+func MarkWaiterNotified(c *echo.Context) error {
+	u, err := user.GetCurrentUser(c)
+	if err != nil {
+		return err
+	}
+	id, err := leaseID(c)
+	if err != nil {
+		return leaseFail(c, err)
+	}
+	w, err := models.MarkWaiterNotified(c.Request().Context(), u, id)
+	if err != nil {
+		return leaseFail(c, err)
+	}
+	return c.JSON(http.StatusOK, w)
 }
 
 // AddLeaseWaiter parks a request for held repos.

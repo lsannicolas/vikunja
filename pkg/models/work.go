@@ -87,6 +87,10 @@ type WorkItem struct {
 // WorkClaim is the held lease of a claimed item.
 type WorkClaim struct {
 	Holder    string    `json:"holder"`
+	Paths     []string  `json:"paths,omitempty"`
+	Branch    string    `json:"branch,omitempty"`
+	PRURL     string    `json:"pr_url,omitempty"`
+	ThreadID  string    `json:"thread_id,omitempty"`
 	ThreadURL string    `json:"thread_url"`
 	LeaseID   int64     `json:"lease_id"`
 	ExpiresAt time.Time `json:"expires_at"`
@@ -116,9 +120,21 @@ type WorkNewItem struct {
 // WorkClaimRequest is the body of POST /work/{ref}/claim.
 type WorkClaimRequest struct {
 	Holder     string   `json:"holder"`
+	ThreadID   string   `json:"thread_id"`
 	ThreadURL  string   `json:"thread_url"`
 	TTLMinutes int      `json:"ttl_minutes"`
 	Repos      []string `json:"repos"`
+	Paths      []string `json:"paths"`
+	Branch     string   `json:"branch"`
+}
+
+// WorkFinishOptions carries optional branch/PR/merge metadata for POST /work/{ref}/finish.
+type WorkFinishOptions struct {
+	State     string `json:"state"`
+	Note      string `json:"note"`
+	Branch    string `json:"branch"`
+	PRURL     string `json:"pr_url"`
+	MergedSHA string `json:"merged_sha"`
 }
 
 // WorkClaimed is the answer of POST /work/{ref}/claim.
@@ -481,6 +497,9 @@ func PromoteWorkItem(ctx context.Context, a *user.User, ref string) (item *WorkI
 // ClaimWorkItem assigns one Ready item, announces the affected repositories and moves the card to Doing.
 func ClaimWorkItem(ctx context.Context, a *user.User, ref string, r *WorkClaimRequest) (item *WorkItem, lease *Lease, err error) {
 	r.Holder = strings.TrimSpace(r.Holder)
+	r.Branch = strings.TrimSpace(r.Branch)
+	r.ThreadID = strings.TrimSpace(r.ThreadID)
+	r.ThreadURL = strings.TrimSpace(r.ThreadURL)
 	if r.Holder == "" || len(r.Holder) > 250 {
 		return nil, nil, leaseInvalid("holder is required (at most 250 characters)")
 	}
@@ -491,6 +510,10 @@ func ClaimWorkItem(ctx context.Context, a *user.User, ref string, r *WorkClaimRe
 		return nil, nil, err
 	}
 	if err := validateRepos(r.Repos); err != nil {
+		return nil, nil, err
+	}
+	rawPaths, err := normalizeSessionPaths(r.Paths)
+	if err != nil {
 		return nil, nil, err
 	}
 	err = workItemTx(ctx, a, ref, func(s *xorm.Session, owner *user.User, b *leaseBoard, t *Task) error {
@@ -522,7 +545,11 @@ func ClaimWorkItem(ctx context.Context, a *user.User, ref string, r *WorkClaimRe
 				repos = append(repos, repo)
 			}
 		}
-		if err := checkReposFree(s, repos, true); err != nil {
+		paths, err := validateScopedPaths(repos, rawPaths, "")
+		if err != nil {
+			return err
+		}
+		if err := checkReposFree(s, repos, paths, true, 0); err != nil {
 			var taken *ErrLeaseConflict
 			if errors.As(err, &taken) {
 				return &ErrWorkConflict{Reason: "repos_held", Conflicts: taken.Conflicts}
@@ -542,6 +569,9 @@ func ClaimWorkItem(ctx context.Context, a *user.User, ref string, r *WorkClaimRe
 			Holder:    r.Holder,
 			Title:     workRef(t.Index) + ": " + t.Title,
 			Repos:     repos,
+			Paths:     paths,
+			Branch:    r.Branch,
+			ThreadID:  r.ThreadID,
 			ThreadURL: r.ThreadURL,
 			State:     LeaseStateActive,
 			ExpiresAt: leaseEnd(r.TTLMinutes),
@@ -595,7 +625,8 @@ func AddWorkItemPR(ctx context.Context, a *user.User, ref, prURL string) (item *
 		}
 		if !slices.Contains(prs[t.ID], prURL) {
 			l.PrsTotal++
-			if _, err := s.ID(l.ID).Cols("prs_total").Update(l); err != nil {
+			l.PRURL = prURL
+			if _, err := s.ID(l.ID).Cols("prs_total", "pr_url").Update(l); err != nil {
 				return err
 			}
 			if err := addLeaseEvent(s, l.ID, "pr", prURL, l.PrsDone, l.PrsTotal); err != nil {
@@ -611,10 +642,22 @@ func AddWorkItemPR(ctx context.Context, a *user.User, ref, prURL string) (item *
 // FinishWorkItem moves a claimed item to Review, keeping its lease held while the deploy runs, or to Done,
 // releasing it.
 func FinishWorkItem(ctx context.Context, a *user.User, ref, state, note string) (item *WorkItem, err error) {
+	return FinishWorkItemWithOptions(ctx, a, ref, &WorkFinishOptions{State: state, Note: note})
+}
+
+// FinishWorkItemWithOptions moves a claimed item to Review or Done and passes branch/PR/merge metadata to waiters.
+func FinishWorkItemWithOptions(ctx context.Context, a *user.User, ref string, opts *WorkFinishOptions) (item *WorkItem, err error) {
+	if opts == nil {
+		opts = &WorkFinishOptions{}
+	}
+	state := strings.TrimSpace(opts.State)
 	if state != LeaseStateReview && state != "done" {
 		return nil, leaseInvalid(`state must be "review" or "done"`)
 	}
-	note = strings.TrimSpace(note)
+	if opts.PRURL != "" && !isHTTPURL(strings.TrimSpace(opts.PRURL)) {
+		return nil, leaseInvalid("pr_url must be an http(s) URL")
+	}
+	note := strings.TrimSpace(opts.Note)
 	err = workItemTx(ctx, a, ref, func(s *xorm.Session, owner *user.User, b *leaseBoard, t *Task) error {
 		l, err := claimOf(s, t.ID)
 		if err != nil {
@@ -629,14 +672,14 @@ func FinishWorkItem(ctx context.Context, a *user.User, ref, state, note string) 
 			if err := b.move(s, owner, t.ID, workDone); err != nil {
 				return err
 			}
-			if err := endLease(s, l, LeaseStateReleased, time.Now()); err != nil {
+			if err := endLeaseWithMeta(s, l, LeaseStateReleased, time.Now().UTC(), opts.Branch, opts.PRURL, strings.TrimSpace(opts.MergedSHA)); err != nil {
 				return err
 			}
 		} else {
 			if err := b.move(s, owner, t.ID, workReview); err != nil {
 				return err
 			}
-			if err := reviewLease(s, l); err != nil {
+			if err := reviewLeaseWithMeta(s, l, opts.Branch, opts.PRURL); err != nil {
 				return err
 			}
 		}
@@ -868,6 +911,10 @@ func loadWorkItems(s *xorm.Session, b *leaseBoard, tasks []*Task) ([]*WorkItem, 
 		if l := claimOf[t.ID]; l != nil {
 			item.Claim = &WorkClaim{
 				Holder:    l.Holder,
+				Paths:     normalizedOrWildcard(l.Paths),
+				Branch:    l.Branch,
+				PRURL:     l.PRURL,
+				ThreadID:  l.ThreadID,
 				ThreadURL: l.ThreadURL,
 				LeaseID:   l.ID,
 				ExpiresAt: l.ExpiresAt.UTC(),

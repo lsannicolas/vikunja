@@ -139,7 +139,11 @@ func EndSession(c *echo.Context) error {
 		return sessionFail(c, err)
 	}
 	force := strings.EqualFold(c.QueryParam("force"), "true") || c.QueryParam("force") == "1"
-	if err := models.EndAgentSession(c.Request().Context(), u, id, force); err != nil {
+	opts := &models.SessionEndOptions{}
+	if err := readLeaseBody(c, opts); err != nil {
+		return sessionFail(c, err)
+	}
+	if err := models.EndAgentSessionWithOptions(c.Request().Context(), u, id, force, opts); err != nil {
 		return sessionFail(c, err)
 	}
 	return c.NoContent(http.StatusNoContent)

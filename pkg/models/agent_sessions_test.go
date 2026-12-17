@@ -161,3 +161,56 @@ func TestSessionHandoffGateAndOneHopLimit(t *testing.T) {
 
 	require.NoError(t, EndAgentSession(ctx, leaseUser, driver.ID, false))
 }
+
+func TestSessionEndAndLapseWakeWaitersAndRespectScopedLeases(t *testing.T) {
+	db.LoadAndAssertFixtures(t)
+	ctx := t.Context()
+
+	// A feature-scoped lease on areas does not show up as an overlap for sparks.
+	areasLease, err := AcquireLease(ctx, leaseUser, &LeaseRequest{
+		Holder:   "T3 thread-areas",
+		Title:    "Areas work",
+		Repos:    []string{"nexus"},
+		Paths:    []string{"nexusv2/web/js/areas"},
+		Branch:   "feat/areas",
+		ThreadID: "thread-areas",
+	})
+	require.NoError(t, err)
+	defer func() { _ = ReleaseLease(ctx, leaseUser, areasLease.ID, "") }()
+
+	sparksSess, err := StartAgentSession(ctx, leaseUser, &AgentSessionRequest{
+		Holder:   "T3 thread-sparks",
+		Title:    "Sparks wheel",
+		Repo:     "nexus",
+		Branch:   "feat/sparks-wheel",
+		Paths:    []string{"nexusv2/web/js/chats/sparks.js"},
+		ThreadID: "thread-sparks",
+	})
+	require.NoError(t, err)
+	assert.Empty(t, sparksSess.Overlaps)
+
+	// Waiter blocked on sparksSess wakes when the session ends with merge metadata.
+	w, err := AddLeaseWaiter(ctx, leaseUser, &LeaseRequest{
+		Holder:             "T3 thread-followup",
+		Title:              "Sparks polish",
+		Repos:              []string{"nexus"},
+		Paths:              []string{"nexusv2/web/js/chats/sparks.js"},
+		ThreadID:           "thread-followup",
+		BlockedBySessionID: sparksSess.ID,
+	})
+	require.NoError(t, err)
+
+	require.NoError(t, EndAgentSessionWithOptions(ctx, leaseUser, sparksSess.ID, false, &SessionEndOptions{
+		Branch:    "feat/sparks-wheel",
+		PRURL:     "https://github.com/lsannicolas/nexus/pull/1010",
+		MergedSHA: "1234567890abcdef",
+	}))
+
+	ready, err := ListLeaseWaiters(ctx, leaseUser, WaiterStateReadyToWake, "nexus", "thread-followup")
+	require.NoError(t, err)
+	require.Len(t, ready, 1)
+	assert.Equal(t, w.ID, ready[0].ID)
+	assert.Equal(t, "merged", ready[0].WakeReason)
+	assert.Equal(t, "feat/sparks-wheel", ready[0].WakeBranch)
+	assert.Equal(t, "1234567890abcdef", ready[0].WakeSHA)
+}

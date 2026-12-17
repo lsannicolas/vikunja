@@ -368,12 +368,15 @@ var agentWorkCreate = agentPermission{"work", "create"}
 // this table rather than from the one route each permission stores. work.create_ready has no route of its
 // own: it also allows POST /work, which then may land in Ready.
 var agentTokenPermissions = map[string]agentPermission{
-	"GET /api/v1/leases":                 {"leases", "read_all"},
-	"POST /api/v1/leases":                {"leases", "create"},
-	"POST /api/v1/leases/:id/renew":      {"leases", "renew"},
-	"POST /api/v1/leases/:id/progress":   {"leases", "progress"},
-	"DELETE /api/v1/leases/:id":          {"leases", "delete"},
-	"POST /api/v1/leases/waiters":        {"leases", "waiters_create"},
+	"GET /api/v1/leases":                             {"leases", "read_all"},
+	"POST /api/v1/leases":                            {"leases", "create"},
+	"PATCH /api/v1/leases/:id":                       {"leases", "renew"},
+	"POST /api/v1/leases/:id/renew":                  {"leases", "renew"},
+	"POST /api/v1/leases/:id/progress":               {"leases", "progress"},
+	"DELETE /api/v1/leases/:id":                      {"leases", "delete"},
+	"GET /api/v1/leases/waiters":                     {"leases", "read_all"},
+	"POST /api/v1/leases/waiters":                    {"leases", "waiters_create"},
+	"POST /api/v1/leases/waiters/:id/notified":       {"leases", "waiters_delete"},
 	"DELETE /api/v1/leases/waiters/:id":              {"leases", "waiters_delete"},
 	"GET /api/v1/sessions":                           {"leases", "read_all"},
 	"POST /api/v1/sessions":                          {"leases", "create"},
