@@ -66,27 +66,29 @@ var workColumns = []string{workInbox, workReady, workDoing, workReview, workDone
 
 // WorkItem is a task of the Work project as the work API shows it.
 type WorkItem struct {
-	ID          int64      `json:"id"`
-	Ref         string     `json:"ref"`
-	Title       string     `json:"title"`
-	Description string     `json:"description"`
-	Repos       []string   `json:"repos"`
-	Bucket      string     `json:"bucket"`
-	Priority    int64      `json:"priority"`
-	Due         *time.Time `json:"due,omitempty"`
-	Labels      []string   `json:"labels"`
-	URL         string     `json:"url"`
-	Claim       *WorkClaim `json:"claim,omitempty"`
-	Lapsed      *WorkLapse `json:"lapsed,omitempty"`
-	Prs         []string   `json:"prs"`
-	NotesCount  int64      `json:"notes_count"`
-	CreatedAt   time.Time  `json:"created_at"`
-	UpdatedAt   time.Time  `json:"updated_at"`
+	PathClaimsSupported bool       `json:"path_claims_supported"`
+	ID                  int64      `json:"id"`
+	Ref                 string     `json:"ref"`
+	Title               string     `json:"title"`
+	Description         string     `json:"description"`
+	Repos               []string   `json:"repos"`
+	Bucket              string     `json:"bucket"`
+	Priority            int64      `json:"priority"`
+	Due                 *time.Time `json:"due,omitempty"`
+	Labels              []string   `json:"labels"`
+	URL                 string     `json:"url"`
+	Claim               *WorkClaim `json:"claim,omitempty"`
+	Lapsed              *WorkLapse `json:"lapsed,omitempty"`
+	Prs                 []string   `json:"prs"`
+	NotesCount          int64      `json:"notes_count"`
+	CreatedAt           time.Time  `json:"created_at"`
+	UpdatedAt           time.Time  `json:"updated_at"`
 }
 
 // WorkClaim is the held lease of a claimed item.
 type WorkClaim struct {
 	Holder    string    `json:"holder"`
+	Paths     []string  `json:"paths,omitempty"`
 	ThreadURL string    `json:"thread_url"`
 	LeaseID   int64     `json:"lease_id"`
 	ExpiresAt time.Time `json:"expires_at"`
@@ -115,6 +117,7 @@ type WorkNewItem struct {
 
 // WorkClaimRequest is the body of POST /work/{ref}/claim.
 type WorkClaimRequest struct {
+	Paths      []string `json:"paths"`
 	Holder     string   `json:"holder"`
 	ThreadURL  string   `json:"thread_url"`
 	TTLMinutes int      `json:"ttl_minutes"`
@@ -523,7 +526,28 @@ func ClaimWorkItem(ctx context.Context, a *user.User, ref string, r *WorkClaimRe
 				repos = append(repos, repo)
 			}
 		}
-		if err := checkReposFree(s, repos); err != nil {
+		keys := slices.Clone(repos)
+		var paths []string
+		if len(r.Paths) > 0 {
+			if len(repos) != 1 {
+				return leaseInvalid("paths require exactly one repository")
+			}
+			for _, raw := range r.Paths {
+				if strings.HasPrefix(strings.TrimSpace(raw), "/") || strings.ContainsAny(raw, "*\\,") || strings.TrimSpace(raw) == "" {
+					return leaseInvalid("use explicit repository-relative paths")
+				}
+			}
+			paths, err = normalizeSessionPaths(r.Paths)
+			if err != nil {
+				return err
+			}
+			if paths[0] == "*" {
+				return leaseInvalid("use explicit repository-relative paths")
+			}
+			// The task key stays exclusive. Sibling components may hold the same repository.
+			keys = nil
+		}
+		if err := checkReposFree(s, repos, paths); err != nil {
 			var taken *ErrLeaseConflict
 			if errors.As(err, &taken) {
 				return &ErrWorkConflict{Reason: "repos_held", Conflicts: taken.Conflicts}
@@ -543,13 +567,14 @@ func ClaimWorkItem(ctx context.Context, a *user.User, ref string, r *WorkClaimRe
 			Holder:    r.Holder,
 			Title:     workRef(t.Index) + ": " + t.Title,
 			Repos:     repos,
+			Paths:     paths,
 			ThreadURL: r.ThreadURL,
 			State:     LeaseStateActive,
 			ExpiresAt: leaseEnd(r.TTLMinutes),
 			TaskID:    t.ID,
 			WorkItem:  t.ID,
 		}
-		if err := takeLease(s, lease, append(slices.Clone(repos), workKey(t.ID))); err != nil {
+		if err := takeLease(s, lease, append(keys, workKey(t.ID))); err != nil {
 			return err
 		}
 		item, err = loadWorkItem(s, b, t.ID)
@@ -843,18 +868,19 @@ func loadWorkItems(s *xorm.Session, b *leaseBoard, tasks []*Task) ([]*WorkItem, 
 			return nil, err
 		}
 		item := &WorkItem{
-			ID:          t.ID,
-			Ref:         workRef(t.Index),
-			Title:       t.Title,
-			Description: description,
-			Repos:       []string{},
-			Bucket:      columnOf[t.ID],
-			Priority:    t.Priority,
-			Labels:      []string{},
-			URL:         t.GetFrontendURL(),
-			Prs:         []string{},
-			CreatedAt:   t.Created.UTC(),
-			UpdatedAt:   t.Updated.UTC(),
+			PathClaimsSupported: true,
+			ID:                  t.ID,
+			Ref:                 workRef(t.Index),
+			Title:               t.Title,
+			Description:         description,
+			Repos:               []string{},
+			Bucket:              columnOf[t.ID],
+			Priority:            t.Priority,
+			Labels:              []string{},
+			URL:                 t.GetFrontendURL(),
+			Prs:                 []string{},
+			CreatedAt:           t.Created.UTC(),
+			UpdatedAt:           t.Updated.UTC(),
 		}
 		for _, title := range labelsOf[t.ID] {
 			item.Labels = append(item.Labels, title)
@@ -868,6 +894,7 @@ func loadWorkItems(s *xorm.Session, b *leaseBoard, tasks []*Task) ([]*WorkItem, 
 		}
 		if l := claimOf[t.ID]; l != nil {
 			item.Claim = &WorkClaim{
+				Paths:     l.Paths,
 				Holder:    l.Holder,
 				ThreadURL: l.ThreadURL,
 				LeaseID:   l.ID,
