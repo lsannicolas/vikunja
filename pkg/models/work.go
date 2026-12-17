@@ -478,8 +478,7 @@ func PromoteWorkItem(ctx context.Context, a *user.User, ref string) (item *WorkI
 	return item, err
 }
 
-// ClaimWorkItem takes a Ready, unclaimed item and the lease on its repos (the item's repos and the extra ones asked
-// for) in one transaction, all or nothing, and moves its card to Doing.
+// ClaimWorkItem assigns one Ready item, announces the affected repositories and moves the card to Doing.
 func ClaimWorkItem(ctx context.Context, a *user.User, ref string, r *WorkClaimRequest) (item *WorkItem, lease *Lease, err error) {
 	r.Holder = strings.TrimSpace(r.Holder)
 	if r.Holder == "" || len(r.Holder) > 250 {
@@ -523,7 +522,7 @@ func ClaimWorkItem(ctx context.Context, a *user.User, ref string, r *WorkClaimRe
 				repos = append(repos, repo)
 			}
 		}
-		if err := checkReposFree(s, repos); err != nil {
+		if err := checkReposFree(s, repos, true); err != nil {
 			var taken *ErrLeaseConflict
 			if errors.As(err, &taken) {
 				return &ErrWorkConflict{Reason: "repos_held", Conflicts: taken.Conflicts}
@@ -549,7 +548,7 @@ func ClaimWorkItem(ctx context.Context, a *user.User, ref string, r *WorkClaimRe
 			TaskID:    t.ID,
 			WorkItem:  t.ID,
 		}
-		if err := takeLease(s, lease, append(slices.Clone(repos), workKey(t.ID))); err != nil {
+		if err := takeLease(s, lease, []string{workKey(t.ID)}); err != nil {
 			return err
 		}
 		item, err = loadWorkItem(s, b, t.ID)

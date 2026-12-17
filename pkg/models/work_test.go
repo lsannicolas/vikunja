@@ -233,6 +233,58 @@ func TestWorkClaimNotReady(t *testing.T) {
 	assert.Nil(t, getItem(t, draft.Ref).Claim)
 }
 
+func TestWorkClaimsShareRepo(t *testing.T) {
+	db.LoadAndAssertFixtures(t)
+	ctx := t.Context()
+	const repo = "home-microservices"
+	first := newWorkItem(t, "Overclock", true, repo)
+	second := newWorkItem(t, "Spellforge", true, repo)
+	var wg sync.WaitGroup
+	var a, b *Lease
+	var firstErr, secondErr error
+	wg.Go(func() { _, a, firstErr = claimItem(t, first.Ref, "one") })
+	wg.Go(func() { _, b, secondErr = claimItem(t, second.Ref, "two") })
+	wg.Wait()
+	require.NoError(t, firstErr)
+	require.NoError(t, secondErr)
+	_, err := FinishWorkItem(ctx, leaseUser, first.Ref, "review", "")
+	require.NoError(t, err)
+	_, _, err = claimItem(t, first.Ref, "three")
+	require.Equal(t, "claimed", workRefusal(t, err).Reason)
+
+	session, err := StartAgentSession(ctx, leaseUser, &AgentSessionRequest{
+		Repo: repo, Paths: []string{"services/arcade"}, Branch: "feat/arcade", Title: "Arcade", Holder: "three",
+	})
+	require.NoError(t, err)
+	require.Len(t, session.Overlaps, 2)
+	assert.ElementsMatch(t, []int64{a.ID, b.ID}, []int64{session.Overlaps[0].ID, session.Overlaps[1].ID})
+	_, err = FinishWorkItem(ctx, leaseUser, first.Ref, "done", "")
+	require.NoError(t, err)
+	_, err = acquire(t, "maintenance", repo)
+	assert.Equal(t, []string{repo}, conflictRepos(t, err))
+	_, err = FinishWorkItem(ctx, leaseUser, second.Ref, "done", "")
+	require.NoError(t, err)
+	_, err = acquire(t, "maintenance", repo)
+	require.NoError(t, err)
+}
+
+func TestWorkClaimRacesMaintenance(t *testing.T) {
+	db.LoadAndAssertFixtures(t)
+	const repo = "home-microservices"
+	item := newWorkItem(t, "Ship a game", true, repo)
+	var wg sync.WaitGroup
+	var claimErr, maintenanceErr error
+	wg.Go(func() { _, _, claimErr = claimItem(t, item.Ref, "one") })
+	wg.Go(func() { _, maintenanceErr = acquire(t, "maintenance", repo) })
+	wg.Wait()
+	if claimErr == nil {
+		assert.Equal(t, []string{repo}, conflictRepos(t, maintenanceErr))
+	} else {
+		require.NoError(t, maintenanceErr)
+		assert.Equal(t, "repos_held", workRefusal(t, claimErr).Reason)
+	}
+}
+
 func TestWorkClaimReposHeld(t *testing.T) {
 	db.LoadAndAssertFixtures(t)
 	other, err := acquire(t, "other agent", "vm-orchestrator")

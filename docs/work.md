@@ -81,12 +81,15 @@ Claiming
 
 - Every work call, reads included, first lapses leases past their end, so a stale claim is gone before any check.
 - The checks run in this order: an item with a held claim is `claimed` (with its holder and end), an item outside
-  Ready is `not_ready`, and any repo held by another lease is `repos_held` (with the conflicts).
+  Ready is `not_ready`, and an explicit repository reservation or sweep returns `repos_held` with the conflicts.
 - A claim moves the card to Doing as a drag in the web UI would, so the owner's board can refuse new work. When Doing
   is at the task limit the owner set on it, the claim is a fourth 409 reason, `doing_full`, after the three above,
   and nothing is taken. In an archived Work project a claim gets Vikunja's own archived error (412).
 - The lease is titled `SL-12: <title>`. Its repos are the item's repos, then the extra `repos` of the body that the
   item does not have. A repo listed twice in the body, or an item label that is not a valid repo name, is a 400.
+- Different items can share a repository during Doing and Review. Their claims appear in the session overlap
+  list so agents can coordinate. Releasing an item leaves other claims untouched. A request for exclusive
+  maintenance waits for existing claims to finish.
 - The item itself is held as the key `work:<task id>` in `lease_repos` (repo names cannot contain `:`), so the
   unique index that keeps one holder per repo also keeps one claim per item. Two claims racing for one item: the
   loser fails that index, retries, and gets `409 claimed`.
@@ -102,7 +105,7 @@ Claimed items
   its claims, in order, each once, and they stay after the claim ends. A URL the item already has changes nothing;
   a new one adds 1 to the claim's `prs_total`.
 - `finish` adds the note first, if there is one. `review` moves the card to Review, wherever it is, and puts the
-  lease in review (its repos stay held: renew it while the deploy runs). `done` moves the card to Done, which marks
+  lease in review. Renew the item claim while the deploy runs. `done` moves the card to Done, which marks
   the task done, and releases the lease.
 - Otherwise the card follows its claim only out of the columns a claim puts it in: an active claim moves it from
   Ready to Doing, a claim in review from Ready or Doing to Review, and an ended claim (unclaim, release or lapse)

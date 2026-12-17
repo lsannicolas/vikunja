@@ -48,7 +48,11 @@ Token permissions (group `leases`): `read_all`, `create`, `renew`, `progress`, `
   racing acquire that took a repo first is retried, so the loser of a race gets a 409.
 - A lease lapses at its end, however late a call notices: its `ended_at` and its `lapsed` event carry its
   `expires_at`.
-- `lease_repos` holds a row only while its repo is held, so its plain unique index on `repo` is the invariant.
+- Explicit reservations take a key per repository. Task claims take a key per work item so separate tasks
+  can proceed in parallel. The active lease list records the repositories for both. New reservations exclude
+  all other work on those repositories. Task claims exclude other owners of that item.
+- The transaction serializes the availability check and the write. SQLite serializes writers directly.
+  MySQL and PostgreSQL use a temporary unique key in `lease_repos` until the transaction commits.
 - The board: the owner's project "Agent leases" (made on first use, kanban first) with buckets Waiting, Leased,
   Review and Done; Done is the view's done bucket. Each lease and waiter has a card, written in the same transaction.
   Deleting a card by hand is harmless: the next call makes a new one. Dragging a card does not change its lease, and
