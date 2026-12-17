@@ -26,6 +26,7 @@ import (
 	"errors"
 	"fmt"
 	"path"
+	"slices"
 	"strings"
 	"time"
 
@@ -289,19 +290,13 @@ func findSessionOverlaps(s *xorm.Session, repo string, paths []string, excludeSe
 		}
 	}
 
-	// 2. Active repo-wide lease (e.g., a sweep) holding this repo.
-	lr := &LeaseRepo{}
-	has, err := s.Where("repo = ?", repo).Get(lr)
+	// 2. Announce all work on this repository, including simultaneous task claims.
+	held, err := currentRepoLeases(s)
 	if err != nil {
 		return nil, err
 	}
-	if has {
-		l := &Lease{}
-		ok, err := s.ID(lr.LeaseID).Get(l)
-		if err != nil {
-			return nil, err
-		}
-		if ok && (l.State == LeaseStateActive || l.State == LeaseStateReview) {
+	for _, l := range held {
+		if slices.Contains(l.Repos, repo) {
 			hb := l.UpdatedAt
 			if hb.IsZero() {
 				hb = l.CreatedAt

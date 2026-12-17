@@ -29,6 +29,7 @@ import (
 	"math/rand/v2"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -37,6 +38,7 @@ import (
 	"code.vikunja.io/api/pkg/user"
 
 	"xorm.io/xorm"
+	"xorm.io/xorm/schemas"
 )
 
 const (
@@ -91,7 +93,7 @@ func (w *LeaseSweep) UnmarshalJSON(b []byte) error {
 	return nil
 }
 
-// Lease is one agent's hold on a set of repositories.
+// Lease represents an exclusive repository reservation or a single work item claim.
 type Lease struct {
 	ID        int64      `xorm:"bigint autoincr not null unique pk" json:"id"`
 	OwnerID   int64      `xorm:"bigint not null index" json:"-"`
@@ -304,10 +306,22 @@ func leaseTx(ctx context.Context, a *user.User, fn func(s *xorm.Session, owner *
 }
 
 func leaseTxOnce(s *xorm.Session, a *user.User, fn func(s *xorm.Session, owner *user.User) error) error {
-	// A write first takes SQLite's write lock up front, so busy_timeout queues writers
-	// instead of failing a read-then-write upgrade. Matches no row on every database.
-	if _, err := s.Exec("UPDATE leases SET state = state WHERE id = 0"); err != nil {
-		return err
+	// Serialize task and maintenance acquisitions before the first read. They use
+	// different unique keys, so racing writers must see the preceding decision.
+	if db.Type() == schemas.SQLITE {
+		if _, err := s.Exec("UPDATE leases SET state = state WHERE id = 0"); err != nil {
+			return err
+		}
+	} else {
+		// A transient unique key (outside the repo and work namespaces) locks
+		// concurrent writers until commit. Neither insert nor delete survives.
+		const guard = "!lease-transaction"
+		if _, err := s.Insert(&LeaseRepo{Repo: guard}); err != nil {
+			return err
+		}
+		if _, err := s.Where("repo = ?", guard).Delete(&LeaseRepo{}); err != nil {
+			return err
+		}
 	}
 	owner, err := leaseOwner(s, a)
 	if err != nil {
@@ -365,7 +379,7 @@ func AcquireLease(ctx context.Context, a *user.User, r *LeaseRequest) (lease *Le
 		return nil, err
 	}
 	err = leaseTx(ctx, a, func(s *xorm.Session, owner *user.User) error {
-		if err := checkReposFree(s, r.Repos); err != nil {
+		if err := checkReposFree(s, r.Repos, false); err != nil {
 			return err
 		}
 		lease = &Lease{
@@ -387,36 +401,44 @@ func leaseEnd(ttlMinutes int) time.Time {
 	return time.Now().Add(time.Duration(ttlMinutes) * time.Minute).UTC().Truncate(time.Second)
 }
 
-// checkReposFree returns an *ErrLeaseConflict naming each of the repos another lease holds.
-func checkReposFree(s *xorm.Session, repos []string) error {
+// Read the declared repositories, including pre-upgrade claims that still have repo keys.
+// leaseTx lapses stale entries and serializes writers before either kind of acquisition.
+func currentRepoLeases(s *xorm.Session) ([]*Lease, error) {
+	var held []*Lease
+	err := s.In("state", LeaseStateActive, LeaseStateReview).Asc("id").Find(&held)
+	return held, err
+}
+
+// Two tasks can coexist. A maintenance reservation is exclusive in both directions.
+func checkReposFree(s *xorm.Session, repos []string, claiming bool) error {
 	if len(repos) == 0 {
 		return nil
 	}
-	held := []*LeaseRepo{}
-	if err := s.In("repo", repos).OrderBy("repo").Find(&held); err != nil {
+	held, err := currentRepoLeases(s)
+	if err != nil {
 		return err
 	}
-	if len(held) == 0 {
-		return nil
-	}
 	conflict := &ErrLeaseConflict{}
-	for _, h := range held {
-		other := &Lease{}
-		if _, err := s.ID(h.LeaseID).Get(other); err != nil {
-			return err
+	for _, repo := range repos {
+		for _, other := range held {
+			if claiming && other.WorkItem > 0 && other.Sweep == "" {
+				continue
+			}
+			if slices.Contains(other.Repos, repo) {
+				conflict.Conflicts = append(conflict.Conflicts, LeaseConflict{
+					Repo: repo, LeaseID: other.ID, Holder: other.Holder,
+					Title: other.Title, ExpiresAt: other.ExpiresAt,
+				})
+			}
 		}
-		conflict.Conflicts = append(conflict.Conflicts, LeaseConflict{
-			Repo:      h.Repo,
-			LeaseID:   other.ID,
-			Holder:    other.Holder,
-			Title:     other.Title,
-			ExpiresAt: other.ExpiresAt,
-		})
+	}
+	if len(conflict.Conflicts) == 0 {
+		return nil
 	}
 	return conflict
 }
 
-// takeLease writes a new lease and holds its keys: its repos, and for a claim the item's key too.
+// takeLease holds repository keys for exclusive reservations or one item key for a task.
 // A racing acquire that took a key first fails the unique index, and leaseTx retries.
 func takeLease(s *xorm.Session, l *Lease, keys []string) error {
 	if _, err := s.Insert(l); err != nil {
