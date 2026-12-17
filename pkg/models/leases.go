@@ -29,6 +29,7 @@ import (
 	"math/rand/v2"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -37,6 +38,7 @@ import (
 	"code.vikunja.io/api/pkg/user"
 
 	"xorm.io/xorm"
+	"xorm.io/xorm/schemas"
 )
 
 const (
@@ -98,6 +100,7 @@ type Lease struct {
 	Holder    string     `xorm:"varchar(250) not null" json:"holder"`
 	Title     string     `xorm:"text not null" json:"title"`
 	Repos     []string   `xorm:"json not null" json:"repos"`
+	Paths     []string   `xorm:"json null" json:"paths"`
 	Sweep     LeaseSweep `xorm:"varchar(100) not null default ''" json:"sweep"`
 	ThreadURL string     `xorm:"text null 'thread_url'" json:"thread_url"`
 	State     string     `xorm:"varchar(20) not null index" json:"state"`
@@ -304,10 +307,22 @@ func leaseTx(ctx context.Context, a *user.User, fn func(s *xorm.Session, owner *
 }
 
 func leaseTxOnce(s *xorm.Session, a *user.User, fn func(s *xorm.Session, owner *user.User) error) error {
-	// A write first takes SQLite's write lock up front, so busy_timeout queues writers
-	// instead of failing a read-then-write upgrade. Matches no row on every database.
-	if _, err := s.Exec("UPDATE leases SET state = state WHERE id = 0"); err != nil {
-		return err
+	// Serialize prefix checks before taking a read snapshot. A unique key alone
+	// cannot arbitrate "services/a" against "services/a/ui" or a whole repo.
+	if db.Type() == schemas.SQLITE {
+		if _, err := s.Exec("UPDATE leases SET state = state WHERE id = 0"); err != nil {
+			return err
+		}
+	} else {
+		// A transient unique key (outside the repo and work namespaces) locks
+		// concurrent writers until commit. Neither insert nor delete survives.
+		const guard = "!lease-transaction"
+		if _, err := s.Insert(&LeaseRepo{Repo: guard}); err != nil {
+			return err
+		}
+		if _, err := s.Where("repo = ?", guard).Delete(&LeaseRepo{}); err != nil {
+			return err
+		}
 	}
 	owner, err := leaseOwner(s, a)
 	if err != nil {
@@ -365,7 +380,7 @@ func AcquireLease(ctx context.Context, a *user.User, r *LeaseRequest) (lease *Le
 		return nil, err
 	}
 	err = leaseTx(ctx, a, func(s *xorm.Session, owner *user.User) error {
-		if err := checkReposFree(s, r.Repos); err != nil {
+		if err := checkReposFree(s, r.Repos, nil); err != nil {
 			return err
 		}
 		lease = &Lease{
@@ -387,31 +402,37 @@ func leaseEnd(ttlMinutes int) time.Time {
 	return time.Now().Add(time.Duration(ttlMinutes) * time.Minute).UTC().Truncate(time.Second)
 }
 
-// checkReposFree returns an *ErrLeaseConflict naming each of the repos another lease holds.
-func checkReposFree(s *xorm.Session, repos []string) error {
-	if len(repos) == 0 {
-		return nil
+// Both review and active claims reserve their paths. A nil scope holds
+// the entire repository, including claims created before paths existed.
+func overlappingLeases(s *xorm.Session, repo string, paths []string) ([]*Lease, error) {
+	var held, matches []*Lease
+	if err := s.In("state", LeaseStateActive, LeaseStateReview).Asc("id").Find(&held); err != nil {
+		return nil, err
 	}
-	held := []*LeaseRepo{}
-	if err := s.In("repo", repos).OrderBy("repo").Find(&held); err != nil {
-		return err
+	for _, l := range held {
+		if slices.Contains(l.Repos, repo) && PathsOverlap(paths, l.Paths) {
+			matches = append(matches, l)
+		}
 	}
-	if len(held) == 0 {
-		return nil
-	}
+	return matches, nil
+}
+
+func checkReposFree(s *xorm.Session, repos, paths []string) error {
 	conflict := &ErrLeaseConflict{}
-	for _, h := range held {
-		other := &Lease{}
-		if _, err := s.ID(h.LeaseID).Get(other); err != nil {
+	for _, repo := range repos {
+		held, err := overlappingLeases(s, repo, paths)
+		if err != nil {
 			return err
 		}
-		conflict.Conflicts = append(conflict.Conflicts, LeaseConflict{
-			Repo:      h.Repo,
-			LeaseID:   other.ID,
-			Holder:    other.Holder,
-			Title:     other.Title,
-			ExpiresAt: other.ExpiresAt,
-		})
+		for _, other := range held {
+			conflict.Conflicts = append(conflict.Conflicts, LeaseConflict{
+				Repo: repo, LeaseID: other.ID, Holder: other.Holder,
+				Title: other.Title, ExpiresAt: other.ExpiresAt,
+			})
+		}
+	}
+	if len(conflict.Conflicts) == 0 {
+		return nil
 	}
 	return conflict
 }

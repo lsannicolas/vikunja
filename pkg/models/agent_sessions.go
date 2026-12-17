@@ -289,35 +289,31 @@ func findSessionOverlaps(s *xorm.Session, repo string, paths []string, excludeSe
 		}
 	}
 
-	// 2. Active repo-wide lease (e.g., a sweep) holding this repo.
-	lr := &LeaseRepo{}
-	has, err := s.Where("repo = ?", repo).Get(lr)
+	// 2. Whole-repository leases and overlapping component claims.
+	leases, err := overlappingLeases(s, repo, paths)
 	if err != nil {
 		return nil, err
 	}
-	if has {
-		l := &Lease{}
-		ok, err := s.ID(lr.LeaseID).Get(l)
-		if err != nil {
-			return nil, err
+	for _, l := range leases {
+		scope := l.Paths
+		if len(scope) == 0 {
+			scope = []string{"*"}
 		}
-		if ok && (l.State == LeaseStateActive || l.State == LeaseStateReview) {
-			hb := l.UpdatedAt
-			if hb.IsZero() {
-				hb = l.CreatedAt
-			}
-			overlaps = append(overlaps, SessionOverlap{
-				Kind:            "lease",
-				ID:              l.ID,
-				Holder:          l.Holder,
-				Title:           l.Title,
-				Repo:            repo,
-				Paths:           []string{"*"},
-				ThreadURL:       l.ThreadURL,
-				LastHeartbeatAt: hb,
-				ExpiresAt:       l.ExpiresAt,
-			})
+		hb := l.UpdatedAt
+		if hb.IsZero() {
+			hb = l.CreatedAt
 		}
+		overlaps = append(overlaps, SessionOverlap{
+			Kind:            "lease",
+			ID:              l.ID,
+			Holder:          l.Holder,
+			Title:           l.Title,
+			Repo:            repo,
+			Paths:           scope,
+			ThreadURL:       l.ThreadURL,
+			LastHeartbeatAt: hb,
+			ExpiresAt:       l.ExpiresAt,
+		})
 	}
 	return overlaps, nil
 }

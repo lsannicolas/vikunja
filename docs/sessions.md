@@ -11,7 +11,7 @@ without regeneration.
 
 ```
 POST   /sessions                             {holder, title, repo, branch?, paths[], thread_id?, thread_url?, ttl_minutes?=120}
-  201  AgentSession + overlaps[] (active overlapping sessions in repo + any active repo lease)
+  201  AgentSession + overlaps[] (active overlapping sessions in repo + any overlapping work claim or active repo lease)
 GET    /sessions?state=active|done|all&repo=<r>&paths=<p1,p2>
   200  [AgentSession...]
 GET    /sessions/{id}                        200 AgentSession (with handoffs[])

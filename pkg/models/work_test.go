@@ -663,3 +663,38 @@ func TestWorkBoardRules(t *testing.T) {
 		require.NoError(t, err, "its repo is still free")
 	})
 }
+
+func TestWorkComponentClaims(t *testing.T) {
+	db.LoadAndAssertFixtures(t)
+
+	const repo = "home-microservices"
+	claim := func(p string) (*Lease, error) {
+		item := newWorkItem(t, p, true, repo)
+		_, l, err := ClaimWorkItem(t.Context(), leaseUser, item.Ref, &WorkClaimRequest{Holder: p, Paths: []string{p}})
+		return l, err
+	}
+	a, err := claim("services/arcade/")
+	require.NoError(t, err)
+	require.Equal(t, []string{"services/arcade"}, a.Paths)
+	_, err = FinishWorkItem(t.Context(), leaseUser, "SL-1", "review", "")
+	require.NoError(t, err)
+	require.Equal(t, a.Paths, getItem(t, "SL-1").Claim.Paths)
+	_, err = claim("services/media-automation/folio")
+	require.NoError(t, err)
+	for _, p := range []string{"services/arcade/public", "services/media-automation", "services/arcade"} {
+		_, err = claim(p)
+		require.Equal(t, "repos_held", workRefusal(t, err).Reason)
+	}
+	_, err = acquire(t, "fleet", repo)
+	require.Error(t, err)
+	sess, err := StartAgentSession(t.Context(), leaseUser, &AgentSessionRequest{Repo: repo, Title: "test", Holder: "test", Paths: []string{"services/arcade/public"}})
+	require.NoError(t, err)
+	require.Len(t, sess.Overlaps, 1)
+	assert.Equal(t, a.Paths, sess.Overlaps[0].Paths)
+	_, err = FinishWorkItem(t.Context(), leaseUser, "SL-1", "done", "")
+	require.NoError(t, err)
+	_, err = claim("services/arcade/public")
+	require.NoError(t, err)
+	_, err = claim("../other")
+	require.Error(t, err)
+}

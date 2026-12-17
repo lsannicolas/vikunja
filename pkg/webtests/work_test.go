@@ -98,11 +98,13 @@ func TestWorkTokenPermission(t *testing.T) {
 	require.Equal(t, http.StatusOK, res.Code, res.Body.String())
 	assert.Contains(t, res.Body.String(), `"ref":"SL-2"`)
 
-	res = do(http.MethodPost, "/api/v1/work/SL-2/claim", `{"holder":"T3 thread","thread_url":"https://example.com/t/2","ttl_minutes":60}`, agent)
+	assert.Contains(t, res.Body.String(), `"path_claims_supported":true`)
+	res = do(http.MethodPost, "/api/v1/work/SL-2/claim", `{"holder":"T3 thread","thread_url":"https://example.com/t/2","ttl_minutes":60,"paths":["services/arcade"]}`, agent)
 	require.Equal(t, http.StatusCreated, res.Code, res.Body.String())
 	assert.Contains(t, res.Body.String(), `"bucket":"doing"`)
 	assert.Contains(t, res.Body.String(), `"lease":{"id":`)
 	assert.Contains(t, res.Body.String(), `"title":"SL-2: Ready for agents"`)
+	assert.Contains(t, res.Body.String(), `"paths":["services/arcade"]`)
 
 	res = do(http.MethodPost, "/api/v1/work/SL-2/claim", `{"holder":"other thread"}`, agent)
 	assert.Equal(t, http.StatusConflict, res.Code)

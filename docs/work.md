@@ -14,7 +14,7 @@ Bearer <API token>`), same times (RFC 3339 UTC), same repo names. Served at `/ap
 GET  /work?state=inbox|ready|doing|review|done      200 [item]   (default ready)
 GET  /work/{ref}                                    200 item     ref = "SL-12" (any case) or the task id; 404 unknown
 POST /work  {title, description?, repos?[], priority?, ready?=false}                   201 item
-POST /work/{ref}/claim    {holder, thread_url?, ttl_minutes?=240, repos?[]}           201 {item, lease}
+POST /work/{ref}/claim    {holder, thread_url?, ttl_minutes?=240, repos?[], paths?[]}           201 {item, lease}
      409 {reason: "claimed"|"not_ready"|"repos_held", holder?, expires_at?, conflicts?: [{repo, lease_id, holder,
           title, expires_at}]}   nothing was taken
 POST /work/{ref}/promote  {}                                    200 item
@@ -29,7 +29,9 @@ POST /work/{ref}/clear-lapse  {}                                200 item
 400 {message} for bad input, as the lease routes
 ```
 
-An item: `{id, ref, title, description, repos[], bucket, priority, due?, labels[], url, claim?: {holder, thread_url,
+Before sending a scoped claim, check that the item advertises `path_claims_supported: true`. Older servers ignore unknown fields and could reserve the entire repository.
+
+An item: `{path_claims_supported, id, ref, title, description, repos[], bucket, priority, due?, labels[], url, claim?: {holder, paths?[], thread_url,
 lease_id, expires_at, created_at}, lapsed?: {holder, thread_url, lease_id, lapsed_at, prs_done, prs_total}, prs[],
 notes_count, created_at, updated_at}`. A claim's lease is a lease as in
 docs/leases.md with `work_item` set to the item's id. Renew it with `POST /leases/{lease_id}/renew`.
@@ -79,9 +81,14 @@ Creating
 
 Claiming
 
+- For a single repository, send `paths` with the smallest affected service or component directories.
+  A claim on `services/arcade` protects its descendants and conflicts with a claim on `services`.
+  A claim on `services/media-automation/folio` can proceed at the same time. The scope persists through
+  Review and appears on both the claim and the lease. Omitting paths reserves every named repository.
+  Multi-repository work and sweeps retain repository-wide exclusion.
 - Every work call, reads included, first lapses leases past their end, so a stale claim is gone before any check.
 - The checks run in this order: an item with a held claim is `claimed` (with its holder and end), an item outside
-  Ready is `not_ready`, and any repo held by another lease is `repos_held` (with the conflicts).
+  Ready is `not_ready`, and any overlapping scope held by another lease is `repos_held` (with the conflicts).
 - A claim moves the card to Doing as a drag in the web UI would, so the owner's board can refuse new work. When Doing
   is at the task limit the owner set on it, the claim is a fourth 409 reason, `doing_full`, after the three above,
   and nothing is taken. In an archived Work project a claim gets Vikunja's own archived error (412).
