@@ -288,6 +288,12 @@ defineExpose({
 		flex-shrink: 0;
 		margin-block-end: 0;
 	}
+
+	// The field gives way on a narrow phone, so the button stays on screen.
+	.task-input-wrapper {
+		flex-shrink: 1;
+		min-inline-size: 0;
+	}
 }
 
 .task-input-wrapper {

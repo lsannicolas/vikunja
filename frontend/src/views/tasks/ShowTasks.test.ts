@@ -19,7 +19,8 @@ const auth = reactive({
 })
 
 vi.mock('@/stores/auth', () => ({useAuthStore: () => auth}))
-vi.mock('@/composables/useProjects', () => ({useProjects: () => ({projects: {}})}))
+const projectList = reactive({projects: {} as Record<number, {id: number, title: string}>, isLoading: false})
+vi.mock('@/composables/useProjects', () => ({useProjects: () => projectList}))
 vi.mock('@/composables/useLabels', () => ({useLabels: () => ({getLabelById: vi.fn()})}))
 vi.mock('@/helpers/setTitle', () => ({setTitle: vi.fn()}))
 vi.mock('vue-i18n', async importOriginal => ({
@@ -106,5 +107,19 @@ describe('Upcoming filters', () => {
 		auth.settings = {frontend_settings: {filter_id_used_on_overview: undefined, sidebar_width: 300}}
 		await flushPromises()
 		expect(sdk.tasksList).toHaveBeenCalledTimes(1)
+	})
+
+	it('waits for the projects, then leaves out the agent leases', async () => {
+		projectList.isLoading = true
+		await mountUpcoming()
+		await flushPromises()
+		expect(sdk.tasksList).not.toHaveBeenCalled()
+
+		projectList.projects = {3: {id: 3, title: 'Agent leases'}, 4: {id: 4, title: 'Work'}}
+		projectList.isLoading = false
+		await flushPromises()
+		expect(sdk.tasksList).toHaveBeenCalledTimes(1)
+		expect(lastQuery().filter).toBe("done = false && due_date < 'now/d+1d' && due_date > 'now/d' && project not in 3")
+		projectList.projects = {}
 	})
 })

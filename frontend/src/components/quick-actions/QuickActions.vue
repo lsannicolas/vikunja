@@ -153,6 +153,7 @@ import SingleTaskInlineReadonly from '@/components/tasks/partials/SingleTaskInli
 
 import {useBaseStore} from '@/stores/base'
 import {useProjects} from '@/composables/useProjects'
+import {LEASE_BOARD_TITLE} from '@/client/queries/leases'
 import {useCurrentProject} from '@/composables/useCurrentProject'
 import {useQuickAddTask} from '@/composables/useQuickAddTask'
 import {useAuthStore} from '@/stores/auth'
@@ -406,7 +407,8 @@ watch(active, isActive => {
 }, {immediate: true})
 
 const currentProject = computed(() => {
-	if (!selectedProject.value || isSavedFilterProject(selectedProject.value)) {
+	// Fork: nothing is added to the agent leases board by hand, so on it this acts as with no project open.
+	if (!selectedProject.value || isSavedFilterProject(selectedProject.value) || selectedProject.value.title === LEASE_BOARD_TITLE) {
 		return null
 	}
 

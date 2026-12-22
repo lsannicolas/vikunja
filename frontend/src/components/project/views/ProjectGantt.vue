@@ -58,7 +58,7 @@
 						@update:task="updateTask"
 					/>
 					<TaskForm
-						v-if="canWrite"
+						v-if="canWrite && currentProject?.title !== LEASE_BOARD_TITLE"
 						@createTask="addGanttTask"
 					/>
 				</Card>
@@ -77,6 +77,7 @@ import DateRangeInput from '@/components/input/DateRangeInput.vue'
 import ProjectWrapper from '@/components/project/ProjectWrapper.vue'
 import FancyCheckbox from '@/components/input/FancyCheckbox.vue'
 import TaskForm from '@/components/tasks/TaskForm.vue'
+import {LEASE_BOARD_TITLE} from '@/client/queries/leases'
 import FormField from '@/components/input/FormField.vue'
 
 import GanttChart from '@/components/gantt/GanttChart.vue'

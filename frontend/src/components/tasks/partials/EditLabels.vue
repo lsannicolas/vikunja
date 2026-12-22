@@ -156,6 +156,31 @@ async function createAndAddLabel(title: string) {
 	margin: .25rem !important;
 }
 
+// The cross in the tag's own colour: Bulma's is lost on a dark tag.
+.tag .delete::before,
+.tag .delete::after {
+	background-color: currentcolor;
+}
+
+// A 44 px target around the small cross, inside a 32 px tag.
+@media (pointer: coarse) {
+	.tag:not(.search-result) {
+		block-size: 32px;
+		margin: .4rem .25rem !important;
+		padding-inline-end: 0;
+	}
+
+	.tag .delete {
+		inline-size: 44px;
+		block-size: 44px;
+		max-inline-size: none;
+		max-block-size: none;
+		margin: -6px 0;
+		border: 14px solid transparent;
+		background-clip: padding-box;
+	}
+}
+
 .tag.search-result {
 	margin: 0 !important;
 }

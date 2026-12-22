@@ -1,4 +1,4 @@
-import {ref, shallowRef, watch, computed, type ComputedGetter} from 'vue'
+import {ref, shallowRef, watch, computed, toValue, type ComputedGetter, type MaybeRefOrGetter} from 'vue'
 import {useRouter, isNavigationFailure} from 'vue-router'
 import type {LocationQueryRaw} from 'vue-router'
 import {useRouteQuery} from '@vueuse/router'
@@ -97,7 +97,7 @@ function formatSortOrder(sortBy: SortBy, params: TaskFilterParams): TaskFilterPa
 export function useTaskList(
 	projectIdGetter: ComputedGetter<number>,
 	projectViewIdGetter: ComputedGetter<number>,
-	sortByDefault: SortBy = SORT_BY_DEFAULT,
+	sortByDefault: MaybeRefOrGetter<SortBy> = SORT_BY_DEFAULT,
 	expandGetter: ComputedGetter<TaskExpansion> = () => ['subtasks'],
 ) {
 	
@@ -124,11 +124,11 @@ export function useTaskList(
 	const sortBy = computed<SortBy>({
 		get() {
 			const raw = sortQuery.value as string | undefined
-			if (!raw) return {...sortByDefault}
-			return parseSortQuery(raw, sortByDefault)
+			if (!raw) return {...toValue(sortByDefault)}
+			return parseSortQuery(raw, toValue(sortByDefault))
 		},
 		set(val: SortBy) {
-			sortQuery.value = serializeSortBy(val, sortByDefault) || undefined
+			sortQuery.value = serializeSortBy(val, toValue(sortByDefault)) || undefined
 		},
 	})
 
@@ -190,7 +190,8 @@ export function useTaskList(
 	})
 
 	watch(
-		[params, sortBy, page],
+		// The sort the user picked, not the default: that one can arrive with the project, after the page in the URL.
+		[params, sortQuery, page],
 		([, , newPage], [, , oldPage]) => {
 			// A redundant page write can cancel the navigation restoring a saved sort.
 			if (newPage === oldPage && newPage !== 1) {

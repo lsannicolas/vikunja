@@ -171,6 +171,8 @@ Permissions
   then lowest task id. Dragging within Ready leaves the card in place and explains the order on the card.
   A card added or dropped below the loaded part of Ready is named in a toast.
   Under 600 px, where one column shows at a time, tap Move or long press a card to open the Move to sheet.
+- The project's List view starts in the same order as Ready, priority first, then lowest task id. Sort changes it.
+  A label named `repo:<name>` shows as `<name>` on task rows; the Labels page and a task's own label field keep the prefix.
 - Every board, not only this one, shows skeleton columns with `aria-busy` while it loads and says in the pane when it
   did not load, with Retry (only a failed refresh of a loaded board still raises the error toast). A column's menu is a 44 px target on a touch screen. Cards in the done column carry no Done
   badge and its mark is neutral.

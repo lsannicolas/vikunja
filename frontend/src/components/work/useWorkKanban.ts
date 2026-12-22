@@ -42,7 +42,8 @@ export function useWorkKanban(opts: {
 	}, {immediate: true})
 
 	function workCanAdd(bucket: BucketResponse) {
-		return !onWorkBoard.value || WORK_ADD_COLUMNS.includes(bucket.title)
+		// The lease board's cards come from the lease API; one added by hand would stand for no lease.
+		return onWorkBoard.value ? WORK_ADD_COLUMNS.includes(bucket.title) : !onAgentBoard.value
 	}
 
 	function workEmptyText(bucket: BucketResponse) {

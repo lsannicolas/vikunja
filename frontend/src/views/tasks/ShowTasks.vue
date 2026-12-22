@@ -128,6 +128,7 @@ import {useAuthStore} from '@/stores/auth'
 import {useProjects} from '@/composables/useProjects'
 import {useLabels} from '@/composables/useLabels'
 import type {TaskFilterParams} from '@/client/queries/tasks'
+import {LEASE_BOARD_TITLE} from '@/client/queries/leases'
 import {useTasks} from '@/composables/useTasks'
 import {useDelayedLoading} from '@/composables/useDelayedLoading'
 import type {TaskScope} from '@/client/queries/tasks'
@@ -159,6 +160,13 @@ const {getLabelById} = useLabels()
 const route = useRoute()
 const router = useRouter()
 const {t} = useI18n({useScope: 'global'})
+
+// Fork: the cards of the Agent leases board are the agents' own. They are not the owner's tasks, and ticking one here
+// would mark it done.
+const leaseBoards = computed(() => Object.values(projectList.projects)
+	.filter(project => project.title === LEASE_BOARD_TITLE)
+	.map(project => project.id)
+	.join(', '))
 
 const taskScope = ref<TaskScope | null>(null)
 const taskQuery = useTasks(
@@ -206,7 +214,7 @@ const pageTitle = computed(() => {
 })
 const hasTasks = computed(() => tasks.value && tasks.value.length > 0)
 const userAuthenticated = computed(() => authStore.authenticated)
-const loading = taskQuery.isFetching
+const loading = computed(() => projectList.isLoading || taskQuery.isFetching.value)
 const showLoading = useDelayedLoading(loading)
 const filterIdUsedOnOverview = computed(() => authStore.settings?.frontend_settings?.filter_id_used_on_overview)
 
@@ -258,7 +266,8 @@ async function loadPendingTasks(from: Date|string|undefined, to: Date|string|und
 	// Since this route is authentication only, users would get an error message if they access the page unauthenticated.
 	// Since this component is mounted as the home page before unauthenticated users get redirected
 	// to the login page, they will almost always see the error message.
-	if (!userAuthenticated.value) {
+	// The projects say which board to leave out, so the tasks wait for them.
+	if (!userAuthenticated.value || projectList.isLoading) {
 		return
 	}
 
@@ -281,6 +290,10 @@ async function loadPendingTasks(from: Date|string|undefined, to: Date|string|und
 		if (!props.showOverdue) {
 			params.filter += ` && due_date > '${from instanceof Date ? from.toISOString() : from}'`
 		}
+	}
+
+	if (leaseBoards.value) {
+		params.filter += ` && project not in ${leaseBoards.value}`
 	}
 
 	// Add label filtering
@@ -311,6 +324,8 @@ watch(
 		() => props.showOverdue,
 		() => props.showNulls,
 		() => props.labelIds,
+		leaseBoards,
+		() => projectList.isLoading,
 	],
 	([from, to, filterId]) => loadPendingTasks(from, to, filterId),
 	{immediate: true},

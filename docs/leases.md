@@ -71,6 +71,8 @@ Token permissions (group `leases`): `read_all`, `create`, `renew`, `progress`, `
   Review and Done; Done is the view's done bucket. Each lease and waiter has a card, written in the same transaction.
   Deleting a card by hand is harmless: the next call makes a new one. Dragging a card does not change its lease, and
   a task limit the owner puts on a column never blocks a lease: a card the column will not take stays where it is.
+- The board offers no way to add a card by hand, in any view, and its cards stay out of Overview and Upcoming, where
+  ticking one off would mark it done.
 - The web UI draws lease cards with `components/leases/LeaseCardFace.vue`; a click, a tap on a touch screen or Enter
   on its title opens `LeaseSheet.vue`, where the owner can extend or release (the force-release override). Release asks first, in place,
   with Keep focused. A held lease's line says when it renews or ends, and turns to the warn colour with "renewal late"
