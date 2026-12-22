@@ -1,6 +1,6 @@
 import {beforeEach, describe, expect, it, vi} from 'vitest'
 import {QueryClient, QueryObserver} from '@tanstack/vue-query'
-import {bucketHasMore, bucketKeys, kanbanKeys, kanbanQuery, type BoardData} from './kanban'
+import {orderedWorkBuckets, bucketHasMore, bucketKeys, kanbanKeys, kanbanQuery, type BoardData} from './kanban'
 import {projectKeys} from './projects'
 import {
 	createBucketMutationOptions,
@@ -27,6 +27,41 @@ vi.mock('@/client/requestContext', () => ({
 
 describe('board mutations', () => {
 	beforeEach(() => vi.resetAllMocks())
+
+	it('reads the next Ready page in claim order only on Work', async () => {
+		for (const workBoard of [true, false]) {
+			const client = new QueryClient()
+			const params = {workBoard, filter: ''}
+			client.setQueryData(kanbanKeys.board(1, 2, params), {pages: {3: 2}})
+			sdk.projectViewBucketsTasksList.mockResolvedValue({data: {items: [
+				{id: 3, title: 'Ready', count: 2, tasks: [{id: 5}]},
+			]}})
+			sdk.projectViewTasksList.mockResolvedValue({data: {items: [{id: 6}]}})
+			await client.fetchQuery({...kanbanQuery(1, 2, params), staleTime: 0})
+			expect(sdk.projectViewTasksList).toHaveBeenLastCalledWith(expect.objectContaining({
+				query: expect.objectContaining(workBoard
+					? {sort_by: ['priority', 'id'], order_by: ['desc', 'asc']}
+					: {sort_by: ['position'], order_by: ['asc']}),
+			}))
+		}
+	})
+
+	it('orders local changes in Ready without changing the cache or Inbox', () => {
+		const tasks = [{id: 5, priority: 0}, {id: 4, priority: 3}, {id: 2, priority: 3}]
+		const buckets = [{title: 'Ready', tasks}, {title: 'Inbox', tasks}] as BoardData['buckets']
+		expect(orderedWorkBuckets(buckets, {})[0].tasks.map(t => t.id)).toEqual([2, 4, 5])
+		tasks[0].priority = 5
+		expect(orderedWorkBuckets(buckets, {})[0].tasks.map(t => t.id)).toEqual([5, 2, 4])
+		expect(orderedWorkBuckets(buckets, {})[1]).toBe(buckets[1])
+		expect(tasks.map(t => t.id)).toEqual([5, 4, 2])
+	})
+
+	it('keeps a low priority drop off the first page until its page loads', () => {
+		const tasks = Array.from({length: 26}, (_, id) => ({id, priority: id ? 1 : 0}))
+		const buckets = [{id: 3, title: 'Ready', count: 40, tasks}] as BoardData['buckets']
+		expect(orderedWorkBuckets(buckets, {3: 1})[0].tasks).toEqual(tasks.slice(1))
+		expect(orderedWorkBuckets(buckets, {3: 2})[0].tasks.at(-1)?.id).toBe(0)
+	})
 
 	it('appends a bucket page and preserves other bucket metadata', async () => {
 		const client = new QueryClient()

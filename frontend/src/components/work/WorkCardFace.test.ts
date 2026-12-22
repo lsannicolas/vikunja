@@ -9,6 +9,8 @@ import type {WorkLapse} from '@/client/queries/work'
 
 vi.mock('@/message', () => ({error: vi.fn(), success: vi.fn()}))
 
+import {computed} from 'vue'
+import {moveButtonKey} from './workBoardState'
 import WorkCardFace from './WorkCardFace.vue'
 
 const at = (minutes: number) => new Date(Date.now() + minutes * 60_000).toISOString()
@@ -24,12 +26,13 @@ function claim(age: number, ttl: number): Lease {
 
 const LAPSE: WorkLapse = {holder: 'T3 · Board polish', thread_url: '', lease_id: 8, lapsed_at: at(-5), prs_done: 0, prs_total: 2}
 
-function face({claim, lapse, done = false, priority = 0}: {claim?: Lease, lapse?: WorkLapse, done?: boolean, priority?: number}) {
+function face({claim, lapse, done = false, priority = 0}: {claim?: Lease, lapse?: WorkLapse, done?: boolean, priority?: number}, move?: (id: number, button: HTMLElement) => void) {
 	setActivePinia(createPinia())
 	const task = {id: 12, project_id: 2, title: 'Fleet block', identifier: 'SL-12', index: 12, labels: [], priority, done}
 	return mount(WorkCardFace, {
 		props: {task: task as unknown as TaskResponse, claim, lapse},
 		global: {
+			provide: {[moveButtonKey]: computed(() => move)},
 			plugins: [[VueQueryPlugin, {queryClient: new QueryClient()}]],
 			stubs: {Icon: true, RouterLink: {template: '<a><slot /></a>'}},
 		},
@@ -37,6 +40,19 @@ function face({claim, lapse, done = false, priority = 0}: {claim?: Lease, lapse?
 }
 
 describe('the claim line on a Work card', () => {
+	it('opens Move for this ref without opening the task', async () => {
+		const move = vi.fn()
+		const w = face({}, move)
+		const click = vi.fn()
+		w.element.addEventListener('click', click)
+		const button = w.get('button[aria-label="Move SL-12"]')
+		expect(button.text()).toBe('Move')
+		await button.trigger('click')
+		expect(move).toHaveBeenCalledWith(12, button.element)
+		expect(click).not.toHaveBeenCalled()
+		expect(face({}).find('.work-move-button').exists()).toBe(false)
+	})
+
 	it('says when a fresh claim renews, without colour', () => {
 		const w = face({claim: claim(10, 240)})
 		const when = w.find('.lease-face__when')

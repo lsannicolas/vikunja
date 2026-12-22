@@ -17,6 +17,7 @@
 package models
 
 import (
+	"strconv"
 	"testing"
 
 	"xorm.io/xorm"
@@ -464,5 +465,49 @@ func TestBucket_CanDelete(t *testing.T) {
 		can, err := b.CanDelete(s, &user.User{ID: 15})
 		require.NoError(t, err)
 		assert.False(t, can)
+	})
+}
+
+func TestWorkReadyPages(t *testing.T) {
+	db.LoadAndAssertFixtures(t)
+	first := newWorkItem(t, "No priority", true)
+	for range 26 {
+		newWorkItem(t, "Zero", true)
+	}
+	_, err := CreateWorkItem(t.Context(), leaseUser, &WorkNewItem{Title: "First", Ready: true, Priority: 5}, true)
+	require.NoError(t, err)
+	onWorkBoard(t, func(s *xorm.Session, _ *user.User, _ *leaseBoard) error {
+		_, err := s.Exec("UPDATE tasks SET priority = NULL WHERE id = ?", first.ID)
+		return err
+	})
+	want, err := ListWorkItems(t.Context(), leaseUser, workReady)
+	require.NoError(t, err)
+	onWorkBoard(t, func(s *xorm.Session, owner *user.User, b *leaseBoard) error {
+		tc := &TaskCollection{ProjectID: b.projectID, ProjectViewID: b.viewID}
+		result, _, _, err := tc.ReadAll(s, owner, "", 1, 25)
+		require.NoError(t, err)
+		var got []int64
+		for _, bucket := range result.([]*Bucket) {
+			if bucket.Title == workReady {
+				for _, task := range bucket.Tasks {
+					got = append(got, task.ID)
+				}
+			}
+		}
+		require.Len(t, got, 25)
+		tc = &TaskCollection{ProjectID: b.projectID, ProjectViewID: b.viewID,
+			Filter: "bucket_id = " + strconv.FormatInt(b.buckets[workReady], 10),
+			SortBy: []string{"priority", "id"}, OrderBy: []string{"desc", "asc"}}
+		tc.SetForceFlatTasks()
+		result, _, _, err = tc.ReadAll(s, owner, "", 2, 25)
+		require.NoError(t, err)
+		for _, task := range result.([]*Task) {
+			got = append(got, task.ID)
+		}
+		require.Len(t, got, len(want))
+		for i, item := range want {
+			assert.Equal(t, item.ID, got[i])
+		}
+		return nil
 	})
 }
