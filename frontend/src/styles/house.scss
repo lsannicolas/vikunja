@@ -248,9 +248,14 @@ html:root {
 		}
 
 		.bucket-header,
-		.bucket-footer,
 		.task-item {
 			background: transparent;
+		}
+
+		// Cards scroll under the foot, so it is the column's own colour, solid: see-through, its words lay over theirs.
+		.bucket-footer {
+			background: linear-gradient(var(--soft), var(--soft)) var(--bg);
+			box-shadow: none;
 		}
 
 		.bucket-header h2 {
