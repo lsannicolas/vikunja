@@ -276,6 +276,28 @@ func loadSessionHandoffs(s *xorm.Session, sessionID int64, status string) ([]*Se
 	return list, nil
 }
 
+// addSessionHandoffs loads every session's handoffs in one query.
+func addSessionHandoffs(s *xorm.Session, sessions []*AgentSession) error {
+	if len(sessions) == 0 {
+		return nil
+	}
+	byID := make(map[int64]*AgentSession, len(sessions))
+	ids := make([]int64, 0, len(sessions))
+	for _, sess := range sessions {
+		sess.Handoffs = []*SessionHandoff{}
+		byID[sess.ID] = sess
+		ids = append(ids, sess.ID)
+	}
+	handoffs := []*SessionHandoff{}
+	if err := s.In("session_id", ids).Asc("id").Find(&handoffs); err != nil {
+		return err
+	}
+	for _, h := range handoffs {
+		byID[h.SessionID].Handoffs = append(byID[h.SessionID].Handoffs, h)
+	}
+	return nil
+}
+
 func findSessionOverlaps(s *xorm.Session, repo string, paths []string, excludeSessionID int64) ([]SessionOverlap, error) {
 	overlaps := []SessionOverlap{}
 
@@ -375,9 +397,6 @@ func StartAgentSession(ctx context.Context, a *user.User, r *AgentSessionRequest
 	var out *AgentSession
 	err = leaseTx(ctx, a, func(s *xorm.Session, owner *user.User) error {
 		now := time.Now().UTC()
-		if err := lapseAgentSessions(s, now); err != nil {
-			return err
-		}
 		sess := &AgentSession{
 			OwnerID:         owner.ID,
 			Holder:          r.Holder,
@@ -411,9 +430,6 @@ func StartAgentSession(ctx context.Context, a *user.User, r *AgentSessionRequest
 func GetAgentSession(ctx context.Context, a *user.User, id int64) (*AgentSession, error) {
 	var out *AgentSession
 	err := leaseTx(ctx, a, func(s *xorm.Session, owner *user.User) error {
-		if err := lapseAgentSessions(s, time.Now().UTC()); err != nil {
-			return err
-		}
 		sess := &AgentSession{}
 		has, err := s.Where("id = ? AND owner_id = ?", id, owner.ID).Get(sess)
 		if err != nil {
@@ -452,9 +468,6 @@ func ListAgentSessions(ctx context.Context, a *user.User, state, repo string, ra
 
 	var out []*AgentSession
 	err := leaseTx(ctx, a, func(s *xorm.Session, owner *user.User) error {
-		if err := lapseAgentSessions(s, time.Now().UTC()); err != nil {
-			return err
-		}
 		q := s.Where("owner_id = ?", owner.ID)
 		switch state {
 		case AgentSessionStateActive:
@@ -474,15 +487,10 @@ func ListAgentSessions(ctx context.Context, a *user.User, state, repo string, ra
 			if len(filterPaths) > 0 && !PathsOverlap(filterPaths, sess.Paths) {
 				continue
 			}
-			handoffs, err := loadSessionHandoffs(s, sess.ID, "")
-			if err != nil {
-				return err
-			}
-			sess.Handoffs = handoffs
 			result = append(result, sess)
 		}
 		out = result
-		return nil
+		return addSessionHandoffs(s, result)
 	})
 	return out, err
 }
@@ -511,9 +519,6 @@ func UpdateAgentSession(ctx context.Context, a *user.User, id int64, u *AgentSes
 	var out *AgentSession
 	err := leaseTx(ctx, a, func(s *xorm.Session, owner *user.User) error {
 		now := time.Now().UTC()
-		if err := lapseAgentSessions(s, now); err != nil {
-			return err
-		}
 		sess := &AgentSession{}
 		has, err := s.Where("id = ? AND owner_id = ?", id, owner.ID).Get(sess)
 		if err != nil {
@@ -661,10 +666,6 @@ func CreateSessionHandoff(ctx context.Context, a *user.User, sessionID int64, r 
 
 	var out *SessionHandoff
 	err = leaseTx(ctx, a, func(s *xorm.Session, owner *user.User) error {
-		now := time.Now().UTC()
-		if err := lapseAgentSessions(s, now); err != nil {
-			return err
-		}
 		sess := &AgentSession{}
 		has, err := s.Where("id = ? AND owner_id = ?", sessionID, owner.ID).Get(sess)
 		if err != nil {
@@ -702,9 +703,6 @@ func ListSessionHandoffs(ctx context.Context, a *user.User, sessionID int64, sta
 	}
 	var out []*SessionHandoff
 	err := leaseTx(ctx, a, func(s *xorm.Session, owner *user.User) error {
-		if err := lapseAgentSessions(s, time.Now().UTC()); err != nil {
-			return err
-		}
 		sess := &AgentSession{}
 		has, err := s.Where("id = ? AND owner_id = ?", sessionID, owner.ID).Get(sess)
 		if err != nil {
@@ -733,9 +731,6 @@ func ResolveSessionHandoff(ctx context.Context, a *user.User, sessionID, handoff
 	var out *SessionHandoff
 	err := leaseTx(ctx, a, func(s *xorm.Session, owner *user.User) error {
 		now := time.Now().UTC()
-		if err := lapseAgentSessions(s, now); err != nil {
-			return err
-		}
 		sess := &AgentSession{}
 		has, err := s.Where("id = ? AND owner_id = ?", sessionID, owner.ID).Get(sess)
 		if err != nil {
