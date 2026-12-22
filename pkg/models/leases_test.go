@@ -533,3 +533,19 @@ func TestWaiterIsNotBlockedByItsOwnThread(t *testing.T) {
 	require.Len(t, ready, 1, "the stranger still waits behind the follower's session")
 	assert.Equal(t, "follower", ready[0].ThreadID)
 }
+
+// The contract gives every lease its events; null broke clients that iterate them.
+func TestLeaseAnswersCarryTheirEvents(t *testing.T) {
+	db.LoadAndAssertFixtures(t)
+	ctx := t.Context()
+	l, err := acquire(t, "worker", "nexus")
+	require.NoError(t, err)
+	require.Len(t, l.Events, 1)
+	l, err = RenewLease(ctx, leaseUser, l.ID, 60)
+	require.NoError(t, err)
+	require.Len(t, l.Events, 2)
+	l, err = ReportLeaseProgress(ctx, leaseUser, l.ID, &LeaseProgress{Note: "half way"})
+	require.NoError(t, err)
+	require.Len(t, l.Events, 3)
+	assert.Equal(t, "progress", l.Events[2].Kind)
+}

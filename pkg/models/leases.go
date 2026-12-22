@@ -705,7 +705,10 @@ func takeLease(s *xorm.Session, l *Lease, keys []string) error {
 	if err := addLeaseEvent(s, l.ID, "acquired", "", 0, 0); err != nil {
 		return err
 	}
-	return syncLeaseCard(s, l)
+	if err := syncLeaseCard(s, l); err != nil {
+		return err
+	}
+	return addLeaseEvents(s, []*Lease{l})
 }
 
 // getOwnedLease loads a lease of this owner; someone else's lease is reported as missing.
@@ -744,7 +747,10 @@ func RenewLease(ctx context.Context, a *user.User, id int64, ttl int) (lease *Le
 			return err
 		}
 		lease = l
-		return syncLeaseCard(s, l)
+		if err := syncLeaseCard(s, l); err != nil {
+			return err
+		}
+		return addLeaseEvents(s, []*Lease{l})
 	})
 	return lease, err
 }
@@ -787,7 +793,10 @@ func ReportLeaseProgress(ctx context.Context, a *user.User, id int64, p *LeasePr
 			return err
 		}
 		lease = l
-		return syncLeaseCard(s, l)
+		if err := syncLeaseCard(s, l); err != nil {
+			return err
+		}
+		return addLeaseEvents(s, []*Lease{l})
 	})
 	return lease, err
 }
