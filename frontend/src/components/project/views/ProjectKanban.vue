@@ -393,12 +393,15 @@ import {
 	saveCollapsedBucketState,
 } from '@/helpers/saveCollapsedBucketState'
 import {calculateItemPosition} from '@/helpers/calculateItemPosition'
+import {getTaskIdentifier} from '@/helpers/task'
+import {success} from '@/message'
 
 import {getSavedFilterIdFromProjectId, isSavedFilterProject} from '@/client/queries/projects'
 import {savedFilterQuery} from '@/client/queries/savedFilters'
 import {useCurrentProject} from '@/composables/useCurrentProject'
 import {useTaskDragToProject} from '@/composables/useTaskDragToProject'
 import type {TaskFilterParams, TaskResponse} from '@/client/queries/tasks'
+import type {Task} from '@/client/generated'
 import type {ProjectView} from '@/client/generated'
 import {createProjectViewUpdate, useUpdateProjectViewMutation} from '@/client/queries/projectViews'
 
@@ -704,7 +707,10 @@ async function updateTaskPosition(e: SortableEvent & {originalEvent?: MouseEvent
 					moveRefused(task, bucket, error)
 					throw error
 				})
-			if (ready) return
+			if (ready) {
+				sayIfBelowLoaded(task, bucket.id)
+				return
+			}
 			if (result.bucket_id !== undefined && result.bucket_id !== bucket.id) return
 		}
 		await positionMutation.mutateAsync({
@@ -737,6 +743,13 @@ function toggleShowNewTaskInput(bucketId: number) {
 	newTaskInputFocused.value = false
 }
 
+// Fork: Ready is in priority order, so a card can land below the ones loaded and seem lost.
+function sayIfBelowLoaded(task: Pick<Task, 'id' | 'project_id' | 'identifier' | 'index'>, bucketId: number) {
+	const ready = orderedWorkBuckets(board.data.value?.buckets ?? [], board.data.value?.pages ?? {}).find(b => b.id === bucketId)
+	if (!onWorkBoard.value || task.project_id !== projectId.value || ready?.title !== 'Ready' || ready.tasks.some(t => t.id === task.id)) return
+	success({message: `${getTaskIdentifier(task)} is in Ready, below the cards shown. Scroll down to reach it.`})
+}
+
 async function addTaskToBucket(bucketId: number) {
 	if (newTaskText.value === '') {
 		newTaskError.value[bucketId] = true
@@ -744,13 +757,14 @@ async function addTaskToBucket(bucketId: number) {
 	}
 	newTaskError.value[bucketId] = false
 
-	await createNewTask({
+	const added = await createNewTask({
 		title: newTaskText.value,
 		bucket_id: bucketId,
 		project_id: projectIdWithFallback.value,
 	})
 	newTaskText.value = ''
 	scrollTaskContainerToTop(bucketId)
+	if (added) sayIfBelowLoaded(added, bucketId)
 
 	const bucket = getBucketById(bucketId)
 	if (bucket && isBucketFull(bucket)) {
