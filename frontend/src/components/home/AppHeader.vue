@@ -334,4 +334,61 @@ $user-dropdown-width-mobile: 5rem;
 	block-size: 40px;
 	margin-inline-end: .5rem;
 }
+
+// Leave the title two lines on phones. The avatar alone opens the same account menu.
+@media screen and (width <= 480px) {
+	.navbar {
+		--navbar-gap-width: 0px;
+		--navbar-button-min-width: 44px;
+	}
+
+	.menu-button {
+		margin-inline: 0;
+		inline-size: 44px;
+	}
+
+	.navbar .project-title {
+		font-size: clamp(14px, 4.3vw, 16px);
+		white-space: normal;
+		display: -webkit-box;
+		-webkit-box-orient: vertical;
+		-webkit-line-clamp: 2;
+		overflow-wrap: anywhere;
+	}
+
+	.username-dropdown-trigger {
+		padding-inline: 0;
+		justify-content: center;
+		min-inline-size: 44px;
+	}
+
+	.dropdown-icon {
+		display: none;
+	}
+
+	// When tracking time, put the title and its project controls on their own row.
+	.navbar:has(:deep(.timer-badge)) {
+		flex-wrap: wrap;
+
+		.project-title-wrapper {
+			order: 1;
+			flex-basis: 100%;
+			min-block-size: 44px;
+			padding-inline-start: 12px;
+		}
+
+		:deep(.timer-badge__label) {
+			display: none;
+		}
+
+		:deep(.timer-badge__elapsed) {
+			padding-inline: 0;
+			font-size: 13px;
+		}
+	}
+
+	:global(body:has(.navbar .timer-badge) .app-container) {
+		padding-block-start: calc(#{$navbar-height} + 44px);
+	}
+}
 </style>

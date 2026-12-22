@@ -424,6 +424,12 @@ const router = createRouter({
 			component: () => import('@/views/teams/EditTeam.vue'),
 		},
 		{
+			path: '/sessions',
+			name: 'sessions',
+			component: () => import('@/views/sessions/AgentSessions.vue'),
+			meta: {title: 'navigation.sessions'},
+		},
+		{
 			path: '/labels',
 			name: 'labels.index',
 			component: () => import('@/views/labels/ListLabels.vue'),

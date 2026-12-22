@@ -2,6 +2,7 @@ import {
 	keepPreviousData,
 	queryOptions,
 	useMutation,
+	useQuery,
 } from '@tanstack/vue-query'
 import {
 	sessionsList,
@@ -13,6 +14,9 @@ import {
 	toPaginated,
 	type Paginated,
 } from './pagination'
+import {computed, type Ref} from 'vue'
+import {client} from '@/client/generated/client.gen'
+import {AGENT_POLL, leaseKeys} from './leases'
 import {contextMutationOptions} from './contextMutation'
 import {i18n} from '@/i18n'
 
@@ -51,4 +55,48 @@ export function deleteSessionMutationOptions() {
 
 export function useDeleteSessionMutation() {
 	return useMutation(deleteSessionMutationOptions())
+}
+
+// Fork: like leases, the session routes in docs/sessions.md have no generated SDK.
+export type AgentSession = {
+	id: number
+	holder: string
+	title: string
+	repo: string
+	branch: string
+	pr_url?: string
+	paths: string[]
+	thread_url: string
+	state: 'active' | 'ended' | 'lapsed'
+	last_heartbeat_at: string
+	expires_at: string
+	ended_at?: string
+	handoffs: {id: number, status: string, from_holder: string, title: string, ask: string}[]
+}
+
+const agentSessionKey = ['agent-sessions'] as const
+
+export function useAgentSessions(ended: Ref<boolean>) {
+	const state = computed(() => ended.value ? 'done' : 'active')
+	return useQuery({
+		queryKey: [...agentSessionKey, state],
+		queryFn: async ({queryKey}) => {
+			const {data} = await client.get({url: '/sessions', query: {state: queryKey[1]}})
+			return (data ?? []) as AgentSession[]
+		},
+		...AGENT_POLL,
+	})
+}
+
+export function useEndSessionMutation() {
+	return useMutation(contextMutationOptions({
+		mutationFn: async ({id, force}: {id: number, force: boolean}) => {
+			await client.delete({url: `/sessions/${id}`, query: force ? {force: true} : {}})
+		},
+		onSettled: (_input, qc) => Promise.all([
+			qc.invalidateQueries({queryKey: agentSessionKey}),
+			qc.invalidateQueries({queryKey: leaseKeys.all}),
+		]),
+		toastError: () => false,
+	}))
 }
