@@ -34,3 +34,12 @@ PATCH  /sessions/{id}/handoffs/{handoffId}   {status: "done"|"released", resolut
   not `services/ops-extra` or `services/books`; `*` or empty means repo-wide).
 - Handoffs are bounded to **max 1 hop** (`hop_count <= 1`).
 - Closing a session (and `stack_pr` publish/merge) refuses while any attached handoff deliverable remains `open`.
+
+## Web UI
+
+Open **Agent sessions** in the side menu. The active list refreshes every 30 seconds while visible.
+**Overlapping paths** marks both active sessions when their scopes intersect in the same repository.
+The list compares sessions only. **Show ended** includes the latest 100 ended or lapsed sessions by ID.
+
+Choose **End session** and confirm in place. **Keep** or Escape cancels. If the server reports open
+handoffs, review the requests on the card before choosing **End anyway** to force the close.

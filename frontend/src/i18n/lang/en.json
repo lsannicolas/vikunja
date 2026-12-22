@@ -882,6 +882,7 @@
   },
   "navigation": {
     "overview": "Overview",
+    "sessions": "Agent sessions",
     "upcoming": "Upcoming",
     "settings": "Settings",
     "imprint": "Imprint",

@@ -334,4 +334,36 @@ $user-dropdown-width-mobile: 5rem;
 	block-size: 40px;
 	margin-inline-end: .5rem;
 }
+
+// Leave the title two lines on phones. The avatar alone opens the same account menu.
+@media screen and (width <= 480px) {
+	.navbar {
+		--navbar-gap-width: 0px;
+		--navbar-button-min-width: 44px;
+	}
+
+	.menu-button {
+		margin-inline: 0;
+		inline-size: 44px;
+	}
+
+	.navbar .project-title {
+		font-size: clamp(14px, 4.3vw, 16px);
+		white-space: normal;
+		display: -webkit-box;
+		-webkit-box-orient: vertical;
+		-webkit-line-clamp: 2;
+		overflow-wrap: anywhere;
+	}
+
+	.username-dropdown-trigger {
+		padding-inline: 0;
+		justify-content: center;
+		min-inline-size: 44px;
+	}
+
+	.dropdown-icon {
+		display: none;
+	}
+}
 </style>

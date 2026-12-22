@@ -74,6 +74,14 @@
 						{{ $t('team.title') }}
 					</RouterLink>
 				</li>
+				<li>
+					<RouterLink :to="{ name: 'sessions' }">
+						<span class="menu-item-icon icon">
+							<Icon icon="history" />
+						</span>
+						{{ $t('navigation.sessions') }}
+					</RouterLink>
+				</li>
 				<li v-if="timeTrackingEnabled">
 					<RouterLink :to="{ name: 'time-tracking'}">
 						<span class="menu-item-icon icon">
