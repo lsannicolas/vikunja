@@ -97,6 +97,7 @@ export function useEndSessionMutation() {
 			qc.invalidateQueries({queryKey: agentSessionKey}),
 			qc.invalidateQueries({queryKey: leaseKeys.all}),
 		]),
+		successMessage: () => 'Session ended.',
 		toastError: () => false,
 	}))
 }

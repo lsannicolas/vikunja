@@ -1,7 +1,10 @@
 <template>
 	<section class="sessions">
 		<div class="lease-actions">
-			<h1 class="lease-face__title">
+			<h1
+				class="lease-face__title"
+				tabindex="-1"
+			>
 				{{ ended ? 'Ended' : 'Active' }}
 			</h1>
 			<button

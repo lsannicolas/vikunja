@@ -123,8 +123,9 @@ const pr = computed(() => webLink(session.pr_url))
 const thread = computed(() => webLink(session.thread_url))
 const now = useNow({interval: 60_000})
 
-const {mutate, isPending, error, reset} = useEndSessionMutation()
-const conflict = computed(() => error.value instanceof ApiError && error.value.status === 409 && 'open_handoffs' in error.value)
+const {mutateAsync, isPending, error, reset} = useEndSessionMutation()
+// Kept while End anyway runs, so its question does not change back.
+const conflict = ref(false)
 const asking = ref(false)
 const question = useId()
 const end = useTemplateRef<HTMLButtonElement>('end')
@@ -138,13 +139,23 @@ function ask() {
 function keep() {
 	if (isPending.value) return
 	reset()
+	conflict.value = false
 	asking.value = false
 	nextTick(() => end.value?.focus())
 }
 
-function confirmEnd() {
+async function confirmEnd(e: MouseEvent) {
 	if (isPending.value) return
-	mutate({id: session.id, force: conflict.value}, {onError: ask, onSuccess: keep})
+	// The list is read again before this resolves, and by then the card and its focus are gone.
+	const heading = (e.currentTarget as HTMLElement).closest('.sessions')?.querySelector<HTMLElement>('h1')
+	try {
+		await mutateAsync({id: session.id, force: conflict.value})
+	} catch (cause) {
+		conflict.value = cause instanceof ApiError && cause.status === 409 && 'open_handoffs' in cause
+		ask()
+		return
+	}
+	heading?.focus()
 }
 </script>
 

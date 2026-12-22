@@ -17,9 +17,10 @@ const session: AgentSession = {
 	handoffs: [{id: 1, status: 'open', from_holder: 'Laptop', title: 'Check focus', ask: 'Keep it visible.'}],
 }
 
-function mountCard() {
+function mountCard(attachTo?: Element) {
 	const client = new QueryClient({defaultOptions: {mutations: {retry: false}}})
 	const wrapper = mount(SessionCard, {
+		attachTo,
 		props: {session, overlap: false},
 		global: {plugins: [[VueQueryPlugin, {queryClient: client}]]},
 	})
@@ -29,6 +30,15 @@ function mountCard() {
 	}
 	return {wrapper, press}
 }
+
+it('moves the focus to the list heading once a session has ended', async () => {
+	remove.mockResolvedValue({data: undefined})
+	document.body.innerHTML = '<div class="sessions"><h1 tabindex="-1">Active</h1><div id="card"></div></div>'
+	const {press} = mountCard(document.querySelector('#card')!)
+	await press('End session')
+	await press('End session')
+	expect(document.activeElement?.tagName).toBe('H1')
+})
 
 // Braces: a function returned here would run as the test's cleanup.
 beforeEach(() => {

@@ -365,30 +365,5 @@ $user-dropdown-width-mobile: 5rem;
 	.dropdown-icon {
 		display: none;
 	}
-
-	// When tracking time, put the title and its project controls on their own row.
-	.navbar:has(:deep(.timer-badge)) {
-		flex-wrap: wrap;
-
-		.project-title-wrapper {
-			order: 1;
-			flex-basis: 100%;
-			min-block-size: 44px;
-			padding-inline-start: 12px;
-		}
-
-		:deep(.timer-badge__label) {
-			display: none;
-		}
-
-		:deep(.timer-badge__elapsed) {
-			padding-inline: 0;
-			font-size: 13px;
-		}
-	}
-
-	:global(body:has(.navbar .timer-badge) .app-container) {
-		padding-block-start: calc(#{$navbar-height} + 44px);
-	}
 }
 </style>
