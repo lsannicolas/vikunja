@@ -29,7 +29,8 @@ DELETE /leases/waiters/{id}   204   404 unknown
 
 A lease: `{id, holder, title, repos, sweep, thread_url, state (active|review|released|lapsed), expires_at,
 ended_at?, prs_done, prs_total, note, task_id, created_at, updated_at, events: [{kind, note, prs_done, prs_total,
-created_at}]}`. A waiter: `{id, holder, title, repos, thread_url, task_id, created_at, state: "waiting"}`.
+created_at}]}`. A waiter: `{id, holder, title, repos, thread_url, task_id, created_at, state}`, its state `waiting`, or
+`ready_to_wake` when nothing blocks it any more.
 
 Details the contract left open, as built:
 
@@ -59,6 +60,11 @@ Token permissions (group `leases`): `read_all`, `create`, `renew`, `progress`, `
   Setting `wake_on: "review"` wakes as soon as the blocker enters Review. Waiters transition atomically from `waiting`
   to `ready_to_wake` (carrying `wake_reason`, `wake_branch`, `wake_pr_url`, `wake_sha`), and T3 clients mark them
   `notified` via `POST /leases/waiters/{id}/notified` after waking the peer thread.
+- A waiter parked after its blocker already ended (or, with `wake_on: "review"`, already entered Review) is
+  `ready_to_wake` from the start: no later release would wake it. The same goes for a waiter that names no blocker and
+  whose scope nobody holds.
+- A waiter's own thread never blocks it: its sessions, leases and work claims (same `thread_id`) are left out when the
+  server, or the board, looks for what a waiter waits behind.
 - The transaction serializes the availability check and the write. SQLite serializes writers directly.
   MySQL and PostgreSQL use a temporary unique key in `lease_repos` until the transaction commits.
 - The board: the owner's project "Agent leases" (made on first use, kanban first) with buckets Waiting, Leased,

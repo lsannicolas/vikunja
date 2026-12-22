@@ -246,6 +246,8 @@ func TestLeaseRenewProgressReview(t *testing.T) {
 func TestLeaseWaiters(t *testing.T) {
 	db.LoadAndAssertFixtures(t)
 	ctx := context.Background()
+	_, err := acquire(t, "holder", "knowledge-vault")
+	require.NoError(t, err)
 	w, err := AddLeaseWaiter(ctx, leaseUser, &LeaseRequest{Holder: "patient", Title: "wants vault", Repos: []string{"knowledge-vault"}})
 	require.NoError(t, err)
 	assert.Equal(t, "Waiting", cardBucket(t, w.TaskID))
@@ -457,4 +459,77 @@ func TestWaiterWakesOnMergeByDefaultAndReviewWhenOptedIn(t *testing.T) {
 	assert.Equal(t, waitMerge.ID, ready[0].ID)
 	assert.Equal(t, "merged", ready[0].WakeReason)
 	assert.Equal(t, "abcdef1234567890", ready[0].WakeSHA)
+}
+
+// The blocker can end between an agent's 409 and its park. No later release would wake that waiter.
+func TestWaiterParkedAfterItsBlockerEndedIsReady(t *testing.T) {
+	db.LoadAndAssertFixtures(t)
+	ctx := t.Context()
+	park := func(r *LeaseRequest) *LeaseWaiter {
+		t.Helper()
+		r.Holder = "T3 late"
+		r.Title = "Parked late"
+		r.Repos = []string{"nexus"}
+		w, err := AddLeaseWaiter(ctx, leaseUser, r)
+		require.NoError(t, err)
+		return w
+	}
+
+	lease, err := acquire(t, "driver", "nexus")
+	require.NoError(t, err)
+	assert.Equal(t, WaiterStateWaiting, park(&LeaseRequest{}).State, "the repo is held")
+	assert.Equal(t, WaiterStateWaiting, park(&LeaseRequest{BlockedByLeaseID: lease.ID}).State, "the named lease is held")
+
+	require.NoError(t, ReleaseLeaseWithOptions(ctx, leaseUser, lease.ID, &LeaseReleaseOptions{
+		State:  LeaseStateReview,
+		Branch: "feat/driver",
+	}))
+	assert.Equal(t, WaiterStateWaiting, park(&LeaseRequest{BlockedByLeaseID: lease.ID}).State, "it waits for the merge")
+	reviewed := park(&LeaseRequest{BlockedByLeaseID: lease.ID, WakeOn: WakeOnReview})
+	assert.Equal(t, WaiterStateReadyToWake, reviewed.State)
+	assert.Equal(t, LeaseStateReview, reviewed.WakeReason)
+	assert.Equal(t, "feat/driver", reviewed.WakeBranch)
+
+	require.NoError(t, ReleaseLease(ctx, leaseUser, lease.ID, ""))
+	named := park(&LeaseRequest{BlockedByLeaseID: lease.ID})
+	assert.Equal(t, WaiterStateReadyToWake, named.State)
+	assert.Equal(t, LeaseStateReleased, named.WakeReason)
+	unnamed := park(&LeaseRequest{ThreadID: "late"})
+	assert.Equal(t, WaiterStateReadyToWake, unnamed.State)
+
+	ready, err := ListLeaseWaiters(ctx, leaseUser, WaiterStateReadyToWake, "nexus", "late")
+	require.NoError(t, err)
+	require.Len(t, ready, 1)
+	assert.Equal(t, unnamed.ID, ready[0].ID)
+}
+
+// A waiting thread usually holds a session or a work claim on the same repo. Its own work must not keep it asleep.
+func TestWaiterIsNotBlockedByItsOwnThread(t *testing.T) {
+	db.LoadAndAssertFixtures(t)
+	ctx := t.Context()
+	lease, err := acquire(t, "driver", "nexus")
+	require.NoError(t, err)
+	_, err = StartAgentSession(ctx, leaseUser, &AgentSessionRequest{
+		Holder:   "T3 follower",
+		Title:    "Follow-up",
+		Repo:     "nexus",
+		ThreadID: "follower",
+	})
+	require.NoError(t, err)
+	for _, thread := range []string{"follower", "stranger"} {
+		_, err = AddLeaseWaiter(ctx, leaseUser, &LeaseRequest{
+			Holder:   "T3 " + thread,
+			Title:    thread,
+			Repos:    []string{"nexus"},
+			ThreadID: thread,
+		})
+		require.NoError(t, err)
+	}
+
+	require.NoError(t, ReleaseLease(ctx, leaseUser, lease.ID, ""))
+
+	ready, err := ListLeaseWaiters(ctx, leaseUser, WaiterStateReadyToWake, "nexus", "")
+	require.NoError(t, err)
+	require.Len(t, ready, 1, "the stranger still waits behind the follower's session")
+	assert.Equal(t, "follower", ready[0].ThreadID)
 }
