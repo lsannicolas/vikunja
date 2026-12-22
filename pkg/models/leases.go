@@ -51,6 +51,8 @@ const (
 	WaiterStateWaiting     = "waiting"
 	WaiterStateReadyToWake = "ready_to_wake"
 	WaiterStateNotified    = "notified"
+	// waiterFilterOpen lists the waiters still on the board: waiting and ready_to_wake.
+	waiterFilterOpen = "open"
 
 	WakeOnMerge  = "merge"
 	WakeOnReview = "review"
@@ -1169,14 +1171,14 @@ func AddLeaseWaiter(ctx context.Context, a *user.User, r *LeaseRequest) (waiter 
 	return waiter, err
 }
 
-// ListLeaseWaiters lists waiters by state (waiting, ready_to_wake, notified, or all), optionally filtered by repo/thread.
+// ListLeaseWaiters lists waiters by state (waiting, ready_to_wake, notified, open for the first two, or all), optionally filtered by repo/thread.
 func ListLeaseWaiters(ctx context.Context, a *user.User, state, repo, threadID string) (waiters []*LeaseWaiter, err error) {
 	state = strings.TrimSpace(state)
 	if state == "" {
 		state = WaiterStateWaiting
 	}
-	if state != WaiterStateWaiting && state != WaiterStateReadyToWake && state != WaiterStateNotified && state != "all" {
-		return nil, leaseInvalid(`state must be "waiting", "ready_to_wake", "notified" or "all"`)
+	if state != WaiterStateWaiting && state != WaiterStateReadyToWake && state != WaiterStateNotified && state != waiterFilterOpen && state != "all" {
+		return nil, leaseInvalid(`state must be "waiting", "ready_to_wake", "notified", "open" or "all"`)
 	}
 	repo = strings.TrimSpace(repo)
 	threadID = strings.TrimSpace(threadID)
@@ -1189,6 +1191,8 @@ func ListLeaseWaiters(ctx context.Context, a *user.User, state, repo, threadID s
 			q = q.And("(state = ? OR state = '')", WaiterStateWaiting)
 		case WaiterStateReadyToWake, WaiterStateNotified:
 			q = q.And("state = ?", state)
+		case waiterFilterOpen:
+			q = q.And("state <> ?", WaiterStateNotified)
 		}
 		if threadID != "" {
 			q = q.And("thread_id = ?", threadID)

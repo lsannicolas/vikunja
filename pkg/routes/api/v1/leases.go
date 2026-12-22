@@ -253,12 +253,12 @@ func ListLeases(c *echo.Context) error {
 	return c.JSON(http.StatusOK, list.Leases)
 }
 
-// ListLeaseWaiters lists parked, ready_to_wake, notified, or all waiters.
+// ListLeaseWaiters lists parked, ready_to_wake, notified, open, or all waiters.
 // @Summary List lease waiters
 // @tags leases
 // @Produce json
 // @Security JWTKeyAuth
-// @Param state query string false "waiting (default), ready_to_wake, notified or all"
+// @Param state query string false "waiting (default), ready_to_wake, notified, open (waiting and ready_to_wake) or all"
 // @Param repo query string false "filter by repository"
 // @Param thread_id query string false "filter by thread_id"
 // @Success 200 {array} models.LeaseWaiter

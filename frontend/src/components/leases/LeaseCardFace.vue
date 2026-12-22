@@ -52,10 +52,10 @@
 			</p>
 		</template>
 		<p
-			v-else-if="behind.length"
+			v-else-if="behind"
 			class="lease-face__meta"
 		>
-			Waits on {{ behind[0].sweep ? `sweep/${behind[0].sweep}` : behind[0].title }}
+			Waits on {{ behind }}
 		</p>
 
 		<p
@@ -78,6 +78,10 @@
 				/>
 				{{ time.words }}&nbsp;<time :datetime="time.at">{{ clock(time.at) }}</time>
 			</span>
+			<span
+				v-else-if="item.state === 'ready_to_wake'"
+				class="lease-face__when"
+			>free, agent not told yet</span>
 			<span
 				v-else
 				class="lease-face__when"
@@ -104,7 +108,7 @@ import {computed} from 'vue'
 
 import type {Lease, LeaseBoard, LeaseWaiter} from '@/client/queries/leases'
 import {useGlobalNow} from '@/composables/useGlobalNow'
-import {blockers, claimTime, clock, duration, holderParts, isWaiter, prsText, when} from './leaseText'
+import {claimTime, clock, duration, holderParts, isWaiter, prsText, waitsOn, when} from './leaseText'
 
 const props = defineProps<{
 	item: Lease | LeaseWaiter
@@ -118,7 +122,7 @@ const shownRepos = computed(() => props.item.repos.slice(0, MAX_REPOS))
 const moreRepos = computed(() => props.item.repos.length - MAX_REPOS)
 const held = computed(() => !isWaiter(props.item) && (props.item.state === 'active' || props.item.state === 'review'))
 const prs = computed(() => isWaiter(props.item) ? '' : prsText(props.item))
-const behind = computed(() => isWaiter(props.item) ? blockers(props.item, props.board) : [])
+const behind = computed(() => isWaiter(props.item) ? waitsOn(props.item, props.board) : '')
 const who = computed(() => holderParts(props.item.holder))
 const time = computed(() => !isWaiter(props.item) && held.value ? claimTime(props.item, now.value) : undefined)
 const heldFor = computed(() => isWaiter(props.item)

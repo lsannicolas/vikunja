@@ -534,6 +534,34 @@ func TestWaiterIsNotBlockedByItsOwnThread(t *testing.T) {
 	assert.Equal(t, "follower", ready[0].ThreadID)
 }
 
+func TestOpenWaitersAreTheUnnotifiedOnes(t *testing.T) {
+	db.LoadAndAssertFixtures(t)
+	ctx := t.Context()
+	lease, err := acquire(t, "driver", "nexus", "ui-kit")
+	require.NoError(t, err)
+	ids := map[string]int64{}
+	for _, blocker := range []int64{lease.ID, 0, 0} {
+		w, err := AddLeaseWaiter(ctx, leaseUser, &LeaseRequest{
+			Holder:           "T3 waiter",
+			Title:            "Parked",
+			Repos:            []string{map[bool]string{true: "nexus", false: "free-repo"}[blocker != 0]},
+			BlockedByLeaseID: blocker,
+		})
+		require.NoError(t, err)
+		ids[w.State] = w.ID
+	}
+	_, err = MarkWaiterNotified(ctx, leaseUser, ids[WaiterStateReadyToWake])
+	require.NoError(t, err)
+
+	open, err := ListLeaseWaiters(ctx, leaseUser, "open", "", "")
+	require.NoError(t, err)
+	states := []string{}
+	for _, w := range open {
+		states = append(states, w.State)
+	}
+	assert.Equal(t, []string{WaiterStateWaiting, WaiterStateReadyToWake}, states)
+}
+
 // The contract gives every lease its events; null broke clients that iterate them.
 func TestLeaseAnswersCarryTheirEvents(t *testing.T) {
 	db.LoadAndAssertFixtures(t)

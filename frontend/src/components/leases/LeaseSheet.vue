@@ -46,7 +46,29 @@
 					>{{ repo }}</span>
 				</dd>
 			</div>
+			<div
+				v-if="paths.length"
+				class="lease-row"
+			>
+				<dt>Paths</dt>
+				<dd class="lease-row__tags">
+					<span
+						v-for="path in paths"
+						:key="path"
+						class="lease-tag is-repo"
+					>{{ path }}</span>
+				</dd>
+			</div>
 			<template v-if="lease">
+				<div
+					v-if="lease.branch"
+					class="lease-row"
+				>
+					<dt>Branch</dt>
+					<dd class="is-mono">
+						{{ lease.branch }}
+					</dd>
+				</div>
 				<div
 					v-if="lease.sweep"
 					class="lease-row"
@@ -104,6 +126,19 @@
 					<dd>{{ prs }}</dd>
 				</div>
 				<div
+					v-if="lease.pr_url"
+					class="lease-row"
+				>
+					<dt>Latest pull request</dt>
+					<dd>
+						<a
+							:href="lease.pr_url"
+							target="_blank"
+							rel="noopener noreferrer"
+						>{{ prName(lease.pr_url) }}</a>
+					</dd>
+				</div>
+				<div
 					v-if="held"
 					class="lease-row"
 				>
@@ -116,10 +151,26 @@
 					<dt>Parked</dt>
 					<dd><time :datetime="item.created_at">{{ when(item.created_at, now) }}</time></dd>
 				</div>
-				<div class="lease-row">
-					<dt>Waiting</dt>
-					<dd>{{ duration(item.created_at, now) }}</dd>
+				<div
+					v-if="item.state === 'ready_to_wake'"
+					class="lease-row"
+				>
+					<dt>Free, agent not told yet</dt>
+					<dd><time :datetime="item.ready_at">{{ item.ready_at ? when(item.ready_at, now) : '' }}</time></dd>
 				</div>
+				<template v-else>
+					<div class="lease-row">
+						<dt>Waiting</dt>
+						<dd>{{ duration(item.created_at, now) }}</dd>
+					</div>
+					<div
+						v-if="behind"
+						class="lease-row"
+					>
+						<dt>Waits on</dt>
+						<dd>{{ behind }}</dd>
+					</div>
+				</template>
 			</template>
 		</dl>
 
@@ -186,7 +237,23 @@ import {type Lease, type LeaseBoard, type LeaseWaiter, useExtendLeaseMutation, u
 import {useGlobalNow} from '@/composables/useGlobalNow'
 import FloatSheet from './FloatSheet.vue'
 import ReleaseAsk from './ReleaseAsk.vue'
-import {afterFailure, claimTime, clock, duration, eventText, holderParts, isWaiter, oneHourMore, prsText, renewedAgo, waitingOn, when} from './leaseText'
+import {
+	afterFailure,
+	claimTime,
+	clock,
+	duration,
+	eventText,
+	holderParts,
+	isWaiter,
+	oneHourMore,
+	prName,
+	prsText,
+	renewedAgo,
+	scopedPaths,
+	waitingOn,
+	waitsOn,
+	when,
+} from './leaseText'
 
 const props = defineProps<{
 	item: Lease | LeaseWaiter
@@ -200,6 +267,8 @@ const {now} = useGlobalNow()
 
 const lease = computed(() => isWaiter(props.item) ? undefined : props.item)
 const held = computed(() => lease.value?.state === 'active' || lease.value?.state === 'review')
+const paths = computed(() => scopedPaths(props.item))
+const behind = computed(() => isWaiter(props.item) ? waitsOn(props.item, props.board) : '')
 const who = computed(() => holderParts(props.item.holder))
 const time = computed(() => lease.value && held.value ? claimTime(lease.value, now.value) : undefined)
 const prs = computed(() => lease.value ? prsText(lease.value) : '')

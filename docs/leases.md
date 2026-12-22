@@ -21,7 +21,7 @@ POST   /leases/{id}/renew     {ttl_minutes?=240}   200 lease   404 unknown   410
 POST   /leases/{id}/progress  {note, prs_done?, prs_total?}   200 lease (appends to the timeline)   404/410 as renew
 DELETE /leases/{id}           {state?: "released"|"review", branch?, pr_url?, merged_sha?, note?}  204  ("review": repos stay held until a later DELETE; matching waiters transition to ready_to_wake)
 GET    /leases?state=active|waiting|done   200 [lease...] (active includes review; done is the last 100)
-GET    /leases/waiters?state=waiting|ready_to_wake|notified|all&repo=<r>&thread_id=<t>   200 [waiter...]
+GET    /leases/waiters?state=waiting|ready_to_wake|notified|open|all&repo=<r>&thread_id=<t>   200 [waiter...] (open is waiting and ready_to_wake)
 POST   /leases/waiters        {holder, title, repos[], paths[]?, thread_id?, thread_url?, blocked_by_lease_id?, blocked_by_session_id?, wake_on?="merge"|"review", note?}   201 {id, ...}
 POST   /leases/waiters/{id}/notified   200 waiter (idempotently marks notified and clears the Waiting card)
 DELETE /leases/waiters/{id}   204   404 unknown
