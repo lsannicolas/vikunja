@@ -71,22 +71,38 @@ export function bucketsQuery(project: number, view: number) {
 	})
 }
 
-export async function fetchBucketPage({project, view, params, bucket, page, signal}: {
+// Fork: local adds, moves and priority edits patch the cache between board reads.
+export function orderedWorkBuckets(buckets: BucketResponse[], pages: BoardData['pages']) {
+	return buckets.map(bucket => bucket.title === 'Ready'
+		? {
+			...bucket,
+			tasks: [...bucket.tasks]
+				.sort((a, b) => b.priority - a.priority || a.id - b.id)
+				.slice(0, bucketHasMore(bucket) ? (pages[bucket.id] ?? 1) * TASKS_PER_BUCKET : undefined),
+		}
+		: bucket)
+}
+
+export type BoardParams = TaskFilterParams & {workBoard?: boolean}
+
+export async function fetchBucketPage({project, view, params: {workBoard, ...params}, bucket, title, page, signal}: {
 	project: number,
 	view: number,
-	params: TaskFilterParams,
+	params: BoardParams,
 	bucket: number,
+	title?: string,
 	page: number,
 	signal?: AbortSignal,
 }): Promise<TaskResponse[]> {
+	const ready = workBoard && title === 'Ready'
 	const {data} = await projectViewTasksList({
 		path: {project, view},
 		query: {
 			...params,
 			...BUCKET_TASK_PARAMS,
 			page,
-			sort_by: ['position'],
-			order_by: ['asc'],
+			sort_by: ready ? ['priority', 'id'] : ['position'],
+			order_by: ready ? ['desc', 'asc'] : ['asc'],
 			filter: `${params.filter ? `(${params.filter}) && ` : ''}bucket_id = ${bucket}`,
 		},
 		signal,
@@ -99,13 +115,14 @@ export function appendTasks(tasks: TaskResponse[], more: TaskResponse[]): TaskRe
 	return [...tasks, ...more.filter(task => !known.has(task.id))]
 }
 
-export function kanbanQuery(project: number, view: number, params: TaskFilterParams = {}) {
+export function kanbanQuery(project: number, view: number, params: BoardParams = {}) {
 	return queryOptions({
 		queryKey: kanbanKeys.board(project, view, params),
 		queryFn: async ({client, queryKey, signal}): Promise<BoardData> => {
+			const {workBoard: _workBoard, ...filters} = params
 			const {data} = await projectViewBucketsTasksList({
 				path: {project, view},
-				query: {...params, ...BUCKET_TASK_PARAMS},
+				query: {...filters, ...BUCKET_TASK_PARAMS},
 				signal,
 			})
 			const buckets = (data.items ?? []).map(normalizeBucket)
@@ -119,7 +136,7 @@ export function kanbanQuery(project: number, view: number, params: TaskFilterPar
 					page++
 					bucket.tasks = appendTasks(
 						bucket.tasks,
-						await fetchBucketPage({project, view, params, bucket: bucket.id, page, signal}),
+						await fetchBucketPage({project, view, params, bucket: bucket.id, title: bucket.title, page, signal}),
 					)
 				}
 				pages[bucket.id] = page

@@ -167,8 +167,9 @@ Permissions
   scroll position is lost. A claimed card dragged out of Doing or Review, or Ctrl- or Cmd-clicked to mark it done, asks Release's
   question on the card; Keep and a finished release give the focus back to the card, wherever it now is. A move the
   server refuses (an agent claimed the card while it was dragged) goes back, says why on the card, and the board is
-  read again so the card shows the claim. Under 600 px, where one column shows at a time, the cards do not drag: a
-  long press opens Move to in a sheet.
+  read again so the card shows the claim. Ready follows the agent queue across pages, highest priority first,
+  then lowest task id. Dragging within Ready leaves the card in place and explains the order on the card.
+  Under 600 px, where one column shows at a time, tap Move or long press a card to open the Move to sheet.
 - Every board, not only this one, shows skeleton columns with `aria-busy` while it loads and says in the pane when it
   did not load, with Retry (only a failed refresh of a loaded board still raises the error toast). A column's menu is a 44 px target on a touch screen. Cards in the done column carry no Done
   badge and its mark is neutral.

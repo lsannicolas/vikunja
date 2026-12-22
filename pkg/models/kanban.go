@@ -209,7 +209,7 @@ func GetTasksInBucketsForView(s *xorm.Session, view *ProjectView, projects []*Pr
 	tasks := []*Task{}
 
 	opts.projectViewID = view.ID
-	opts.sortby = []*sortParam{
+	positionSort := []*sortParam{
 		{
 			projectViewID: view.ID,
 			orderBy:       orderAscending,
@@ -232,7 +232,23 @@ func GetTasksInBucketsForView(s *xorm.Session, view *ProjectView, projects []*Pr
 	}
 
 	originalFilter := opts.filter
+	originalSort := opts.userProvidedSort
 	for id, bucket := range bucketMap {
+		opts.sortby = positionSort
+		opts.userProvidedSort = originalSort
+		if bucket != nil && bucket.Title == workReady && view.BucketConfigurationMode == BucketConfigurationModeManual && view.ProjectID > 0 {
+			project, err := GetProjectSimpleByID(s, view.ProjectID)
+			if err != nil {
+				return nil, err
+			}
+			if project.Identifier == WorkProjectIdentifier {
+				opts.sortby = []*sortParam{
+					{sortBy: taskPropertyPriority, orderBy: orderDescending},
+					{sortBy: taskPropertyID, orderBy: orderAscending},
+				}
+				opts.userProvidedSort = true
+			}
+		}
 
 		if !strings.Contains(originalFilter, taskPropertyBucketID) {
 
@@ -426,4 +442,25 @@ func (b *Bucket) Delete(s *xorm.Session, a web.Auth) (err error) {
 	// Remove the bucket itself
 	_, err = s.Where("id = ?", b.ID).Delete(&Bucket{})
 	return
+}
+
+// The first page comes from the board and further pages from a flat bucket query.
+// Only the Work queue treats an unset priority as zero, as ListWorkItems does.
+func workReadyPage(s *xorm.Session, opts *taskSearchOptions) (bool, error) {
+	if opts.projectViewID <= 0 || len(opts.sortby) < 2 ||
+		opts.sortby[0].sortBy != taskPropertyPriority || opts.sortby[0].orderBy != orderDescending ||
+		opts.sortby[1].sortBy != taskPropertyID || opts.sortby[1].orderBy != orderAscending {
+		return false, nil
+	}
+	for _, f := range opts.parsedFilters {
+		id, ok := f.value.(int64)
+		if f.field == taskPropertyBucketID && ok {
+			return s.Table("buckets").
+				Join("INNER", "project_views", "project_views.id = buckets.project_view_id").
+				Join("INNER", "projects", "projects.id = project_views.project_id").
+				Where("buckets.id = ? AND buckets.project_view_id = ? AND buckets.title = ? AND projects.identifier = ?",
+					id, opts.projectViewID, workReady, WorkProjectIdentifier).Exist()
+		}
+	}
+	return false, nil
 }

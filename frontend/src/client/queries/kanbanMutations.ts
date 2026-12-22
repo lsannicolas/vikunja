@@ -1,8 +1,7 @@
 import {useMutation} from '@tanstack/vue-query'
 import {bucketsCreate, bucketsUpdate, bucketsDelete, type Bucket} from '@/client/generated'
 import {contextMutationOptions} from './contextMutation'
-import {appendTasks, bucketKeys, fetchBucketPage, kanbanKeys, normalizeBucket, type BoardData} from './kanban'
-import type {TaskFilterParams} from './tasks'
+import {appendTasks, bucketKeys, fetchBucketPage, kanbanKeys, normalizeBucket, type BoardData, type BoardParams} from './kanban'
 import {invalidateTaskMembership} from './taskCache'
 import {projectKeys} from './projects'
 
@@ -99,8 +98,9 @@ export function loadBucketPageMutationOptions() {
 		mutationFn: (input: {
 			project: number,
 			view: number,
-			params: TaskFilterParams,
+			params: BoardParams,
 			bucket: number,
+			title?: string,
 			page: number,
 		}) => fetchBucketPage(input),
 		onSuccess: (tasks, {project, view, params, bucket, page}, client) => client.setQueryData<BoardData>(

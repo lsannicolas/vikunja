@@ -70,6 +70,10 @@ export function useWorkKanban(opts: {
 	let pressAt = {x: 0, y: 0}
 	let pressOpened = false
 
+	function openMove(task: TaskResponse, bucketId: number, card: HTMLElement | null) {
+		moveSheet.value = {task, current: bucketId, claim: heldClaim(leaseBoard.value, task.id), card}
+	}
+
 	function pressStart(e: TouchEvent, task: TaskResponse, bucketId: number) {
 		if (!workOnePane.value) return
 		const touch = e.touches[0]
@@ -79,7 +83,7 @@ export function useWorkKanban(opts: {
 		clearTimeout(pressTimer)
 		pressTimer = setTimeout(() => {
 			pressOpened = true
-			moveSheet.value = {task, current: bucketId, claim: heldClaim(leaseBoard.value, task.id), card}
+			openMove(task, bucketId, card)
 		}, LONG_PRESS_MS)
 	}
 
@@ -105,6 +109,8 @@ export function useWorkKanban(opts: {
 		moveRefused,
 		clearCards: cards.clear,
 		moveSheet,
+		openMove,
+		explainReadyOrder: (id: number) => cards.say(id, 'Ready is in priority order'),
 		pressStart,
 		pressMove,
 		pressEnd,

@@ -509,6 +509,10 @@ func buildParentSearchCondition(search string) builder.Cond {
 func (d *dbTaskSearcher) Search(opts *taskSearchOptions) (tasks []*Task, totalCount int64, err error) {
 
 	joinTaskBuckets := hasBucketIDInParsedFilter(opts.parsedFilters)
+	ready, err := workReadyPage(d.s, opts)
+	if err != nil {
+		return nil, 0, err
+	}
 
 	var expandSubtasks = false
 	for _, expandable := range opts.expand {
@@ -658,6 +662,10 @@ func (d *dbTaskSearcher) Search(opts *taskSearchOptions) (tasks []*Task, totalCo
 	orderby, err := getOrderByDBStatement(opts)
 	if err != nil {
 		return nil, 0, err
+	}
+
+	if ready {
+		orderby = "COALESCE(tasks.priority, 0) DESC, tasks.id ASC"
 	}
 
 	// The only join that can multiply rows is task_buckets without a view to pin

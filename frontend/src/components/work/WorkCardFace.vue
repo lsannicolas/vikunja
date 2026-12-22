@@ -4,6 +4,17 @@
 			<span class="work-ref">{{ itemRef }}</span>
 			<!-- In the line's own colour: a priority is not something the owner must act on (house rule 3). -->
 			<span v-if="task.priority > 0">{{ PRIORITY_WORDS[task.priority] }}</span>
+			<button
+				v-if="moveButton"
+				class="lease-btn work-move-button"
+				type="button"
+				:aria-label="`Move ${itemRef}`"
+				@pointerdown.stop
+				@touchstart.stop
+				@click.stop="moveButton(task.id, $event.currentTarget as HTMLElement)"
+			>
+				Move
+			</button>
 		</div>
 
 		<h3 class="lease-face__title">
@@ -100,7 +111,7 @@
 </template>
 
 <script setup lang="ts">
-import {computed, ref} from 'vue'
+import {computed, inject, ref} from 'vue'
 
 import type {Lease} from '@/client/queries/leases'
 import type {TaskResponse} from '@/client/queries/tasks'
@@ -109,7 +120,7 @@ import ReleaseAsk from '@/components/leases/ReleaseAsk.vue'
 import {cardBeside, claimTime, clock, focusCard, holderParts, lapseText, prsText, releaseQuestion} from '@/components/leases/leaseText'
 import {useGlobalNow} from '@/composables/useGlobalNow'
 import {getTaskIdentifier} from '@/helpers/task'
-import {useWorkBoardState} from './workBoardState'
+import {moveButtonKey, useWorkBoardState} from './workBoardState'
 
 const props = defineProps<{
 	task: TaskResponse
@@ -136,6 +147,7 @@ const progress = computed(() => {
 
 // A drag of a claimed card out of Doing or Review asks Release's question here; a refused move says why.
 const board = useWorkBoardState()
+const moveButton = inject(moveButtonKey, undefined)
 const ask = computed(() => board.ask.value?.task.id === props.task.id ? board.ask.value : null)
 const notice = computed(() => board.notice.value?.taskId === props.task.id ? board.notice.value.text : '')
 const moveItem = useWorkMove()
@@ -162,6 +174,14 @@ async function releaseAndMove() {
 <style lang="scss" scoped src="../leases/lease.scss" />
 
 <style lang="scss" scoped>
+.work-move-button {
+	position: relative;
+	z-index: 2;
+	margin-inline-start: auto;
+	min-block-size: 44px;
+	min-inline-size: 44px;
+}
+
 .work-ref {
 	color: var(--muted);
 	font: 500 var(--fs-label) / 1.4 var(--mono);

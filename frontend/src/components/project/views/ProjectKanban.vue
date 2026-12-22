@@ -355,7 +355,7 @@
 
 <script setup lang="ts">
 import {useKanban} from '@/composables/useKanban'
-import {bucketHasMore, kanbanKeys, type BucketResponse} from '@/client/queries/kanban'
+import {orderedWorkBuckets, bucketHasMore, kanbanKeys, type BucketResponse} from '@/client/queries/kanban'
 import {removeTaskFromBoard} from '@/client/queries/taskCache'
 import {useUpdateTaskPositionMutation, useMoveTaskMutation} from '@/client/queries/taskMutations'
 import {
@@ -364,8 +364,8 @@ import {
 	useUpdateBucketMutation,
 	useLoadBucketPageMutation,
 } from '@/client/queries/kanbanMutations'
-import {computed, nextTick, ref, watch, toRef} from 'vue'
-import {useQuery, useQueryClient} from '@tanstack/vue-query'
+import {computed, nextTick, provide, ref, watch, toRef} from 'vue'
+import {useIsMutating, useQuery, useQueryClient} from '@tanstack/vue-query'
 import {useRouteQuery} from '@vueuse/router'
 import {useI18n} from 'vue-i18n'
 import {draggableFor} from '@/components/base/Draggable'
@@ -384,6 +384,7 @@ import KanbanCard from '@/components/tasks/partials/KanbanCard.vue'
 import Dropdown from '@/components/misc/Dropdown.vue'
 import DropdownItem from '@/components/misc/DropdownItem.vue'
 import WorkMoveSheet from '@/components/work/WorkMoveSheet.vue'
+import {moveButtonKey} from '@/components/work/workBoardState'
 import {useWorkKanban} from '@/components/work/useWorkKanban'
 
 import {
@@ -549,11 +550,10 @@ function onHandleTouchMove(e: TouchEvent) {
 	}
 }
 
-const boardParams = computed(() => ({...params.value, filter_timezone: authStore.settings.timezone}))
 // Fork: the Work board (docs/work.md).
 const {
 	onWorkBoard, onAgentBoard, workOnePane, workCanAdd, workEmptyText, guardDrop, moveRefused, clearCards,
-	moveSheet, pressStart, pressMove, pressEnd,
+	moveSheet, openMove, explainReadyOrder, pressStart, pressMove, pressEnd,
 } = useWorkKanban({
 	identifier: () => project.value?.identifier,
 	title: () => project.value?.title,
@@ -562,10 +562,42 @@ const {
 	doneBucketId: () => view.value?.done_bucket_id,
 	collapsedBuckets,
 })
+const boardParams = computed(() => ({
+	...params.value, filter_timezone: authStore.settings.timezone,
+	...(onWorkBoard.value ? {workBoard: true} : {}),
+}))
 const board = useKanban(projectId, () => props.viewId, boardParams, onAgentBoard)
 const loadFailed = computed(() => board.isError.value && !board.data.value)
 const queryClient = useQueryClient()
-const buckets = board.buckets
+const buckets = computed(() => onWorkBoard.value && !board.dragBuckets.value
+	? orderedWorkBuckets(board.buckets.value, board.data.value?.pages ?? {})
+	: board.buckets.value)
+
+// Local edits can move a card across the last loaded page. Read that boundary again
+// so a demotion or removal pulls the next card into view, too.
+// Moves patch the cache before the PUT. A read during that request can undo the move.
+const saving = useIsMutating()
+const savedReady = computed<BucketResponse | undefined>(previous => {
+	if (!onWorkBoard.value) return undefined
+	if (saving.value) return previous
+	return board.data.value?.buckets.find(b => b.title === 'Ready')
+})
+watch(savedReady, (ready, before) => {
+	if (!ready || !before || ready.id !== before.id || !bucketHasMore(ready)) return
+	const priorities = new Map(before.tasks.map(task => [task.id, task.priority]))
+	if (ready.count !== before.count || ready.tasks.some(task => priorities.has(task.id) && priorities.get(task.id) !== task.priority)) {
+		board.refetch()
+	}
+})
+
+function moveFromCard(id: number, button: HTMLElement) {
+	for (const bucket of buckets.value) {
+		const task = bucket.tasks.find(item => item.id === id)
+		if (task) return openMove(task, bucket.id, button)
+	}
+}
+provide(moveButtonKey, computed(() => workOnePane.value && canWrite.value ? moveFromCard : undefined))
+
 const createBucketMutation = useCreateBucketMutation()
 const deleteBucketMutation = useDeleteBucketMutation(t('project.kanban.deleteBucketSuccess'))
 const updateBucketMutation = useUpdateBucketMutation()
@@ -627,6 +659,7 @@ function handleTaskContainerScroll(id: number, el: HTMLElement) {
 		view: props.viewId,
 		params: boardParams.value,
 		bucket: id!,
+		title: bucket.title,
 		page: (board.data.value?.pages[id!] ?? 1) + 1,
 	})
 }
@@ -655,6 +688,11 @@ async function updateTaskPosition(e: SortableEvent & {originalEvent?: MouseEvent
 		const index = bucket?.tasks.findIndex(task => task.id === Number(e.item.dataset.taskId)) ?? -1
 		if (!bucket || index < 0) return
 		const task = bucket.tasks[index]
+		const ready = onWorkBoard.value && bucket.title === 'Ready'
+		if (ready && bucket.id === sourceBucket.value) {
+			explainReadyOrder(task.id)
+			return
+		}
 		const before = bucket.tasks[index - 1]
 		const after = bucket.tasks[index + 1]
 		if (bucket.id !== sourceBucket.value) {
@@ -666,6 +704,7 @@ async function updateTaskPosition(e: SortableEvent & {originalEvent?: MouseEvent
 					moveRefused(task, bucket, error)
 					throw error
 				})
+			if (ready) return
 			if (result.bucket_id !== undefined && result.bucket_id !== bucket.id) return
 		}
 		await positionMutation.mutateAsync({
@@ -891,6 +930,9 @@ function handleTaskDragStart(e: SortableEvent) {
 
 	if (task) {
 		board.startDrag()
+		if (onWorkBoard.value && board.dragBuckets.value) {
+			board.dragBuckets.value = orderedWorkBuckets(board.dragBuckets.value, board.data.value?.pages ?? {})
+		}
 		setDraggedTask(task)
 	}
 	dragstart(bucket)
