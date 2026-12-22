@@ -5,7 +5,7 @@ import {useMediaQuery} from '@vueuse/core'
 import {computed, onBeforeUnmount, ref, toValue, watch, type MaybeRefOrGetter, type Ref} from 'vue'
 
 import type {BucketResponse} from '@/client/queries/kanban'
-import {leaseBoardQuery, refreshBoards, type Lease} from '@/client/queries/leases'
+import {LEASE_BOARD_TITLE, leaseBoardQuery, refreshBoards, type Lease} from '@/client/queries/leases'
 import type {TaskResponse} from '@/client/queries/tasks'
 import {CLAIM_COLUMNS, WORK_ADD_COLUMNS, WORK_EMPTY, WORK_IDENTIFIER, heldClaim, moveFailure} from '@/client/queries/work'
 import {type CollapsedBuckets, hasSavedCollapsedBucketState} from '@/helpers/saveCollapsedBucketState'
@@ -17,12 +17,14 @@ const PRESS_SLOP_PX = 10
 
 export function useWorkKanban(opts: {
 	identifier: MaybeRefOrGetter<string | undefined>
+	title: MaybeRefOrGetter<string | undefined>
 	projectId: MaybeRefOrGetter<number>
 	viewId: MaybeRefOrGetter<number>
 	doneBucketId: MaybeRefOrGetter<number | undefined>
 	collapsedBuckets: Ref<CollapsedBuckets>
 }) {
 	const onWorkBoard = computed(() => toValue(opts.identifier) === WORK_IDENTIFIER)
+	const onAgentBoard = computed(() => onWorkBoard.value || toValue(opts.title) === LEASE_BOARD_TITLE)
 	// Under 600 px one column shows at a time, so a drag cannot reach another column: a long press opens Move to.
 	const narrow = useMediaQuery('(max-width: 599px)')
 	const workOnePane = computed(() => onWorkBoard.value && narrow.value)
@@ -95,6 +97,7 @@ export function useWorkKanban(opts: {
 
 	return {
 		onWorkBoard,
+		onAgentBoard,
 		workOnePane,
 		workCanAdd,
 		workEmptyText,

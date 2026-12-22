@@ -552,16 +552,17 @@ function onHandleTouchMove(e: TouchEvent) {
 const boardParams = computed(() => ({...params.value, filter_timezone: authStore.settings.timezone}))
 // Fork: the Work board (docs/work.md).
 const {
-	onWorkBoard, workOnePane, workCanAdd, workEmptyText, guardDrop, moveRefused, clearCards,
+	onWorkBoard, onAgentBoard, workOnePane, workCanAdd, workEmptyText, guardDrop, moveRefused, clearCards,
 	moveSheet, pressStart, pressMove, pressEnd,
 } = useWorkKanban({
 	identifier: () => project.value?.identifier,
+	title: () => project.value?.title,
 	projectId,
 	viewId: () => props.viewId,
 	doneBucketId: () => view.value?.done_bucket_id,
 	collapsedBuckets,
 })
-const board = useKanban(projectId, () => props.viewId, boardParams, () => onWorkBoard.value ? 30_000 : false)
+const board = useKanban(projectId, () => props.viewId, boardParams, onAgentBoard)
 const loadFailed = computed(() => board.isError.value && !board.data.value)
 const queryClient = useQueryClient()
 const buckets = board.buckets

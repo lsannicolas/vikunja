@@ -75,7 +75,10 @@ Token permissions (group `leases`): `read_all`, `create`, `renew`, `progress`, `
   on its title opens `LeaseSheet.vue`, where the owner can extend or release (the force-release override). Release asks first, in place,
   with Keep focused. A held lease's line says when it renews or ends, and turns to the warn colour with "renewal late"
   in its last renewal window; a lapsed lease is the warn colour too, a released one plain. Extend and Release keep the
-  focus while busy. The sheet's layers, inert page, Esc and focus return are docs/work.md's (Web UI, `FloatSheet.vue`).
+  focus while busy. A lease limited to paths shows them in its sheet, with its branch and latest pull request. A waiter
+  that is `ready_to_wake` keeps its card and says "free, agent not told yet". The board, its cards included, reads itself
+  again every 30 s, and at once when its tab is shown again. The sheet's layers, inert page, Esc and focus return are
+  docs/work.md's (Web UI, `FloatSheet.vue`).
 - A lease with `work_item` set is a claim on a Work item (docs/work.md): its card is the item on the Work board, so
   it has none here; renew, progress and DELETE work on it as on any lease.
 

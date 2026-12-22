@@ -163,7 +163,8 @@ Permissions
   quick add only at the foot of Inbox and Ready; no Create a bucket; each empty column says what arrives there and
   from where; Done starts folded until the owner unfolds it; from 600 px the columns share the pane, so Ready, Doing
   and Review are on screen at 1280. It reads itself again every 30 s, like the lease list, so a claim's time stays
-  true. A claimed card dragged out of Doing or Review, or Ctrl- or Cmd-clicked to mark it done, asks Release's
+  true, and at once when its tab is shown again. Each read covers every page scrolled into view, so no card and no
+  scroll position is lost. A claimed card dragged out of Doing or Review, or Ctrl- or Cmd-clicked to mark it done, asks Release's
   question on the card; Keep and a finished release give the focus back to the card, wherever it now is. A move the
   server refuses (an agent claimed the card while it was dragged) goes back, says why on the card, and the board is
   read again so the card shows the claim. Under 600 px, where one column shows at a time, the cards do not drag: a

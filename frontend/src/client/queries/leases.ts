@@ -64,6 +64,12 @@ export type LeaseBoard = {
 	waiters: LeaseWaiter[]
 }
 
+// Agents change these while they are open. The poll stops in a hidden tab, so coming back reads them at once.
+export const AGENT_POLL = {
+	refetchInterval: 30_000,
+	refetchOnWindowFocus: 'always',
+} as const
+
 export const leaseKeys = {
 	all: ['leases'] as const,
 	board: () => [...leaseKeys.all, 'board'] as const,
@@ -88,7 +94,7 @@ export function leaseBoardQuery(enabled: MaybeRefOrGetter<boolean>) {
 		},
 		enabled: () => toValue(enabled),
 		// Agents move cards while the board is open.
-		refetchInterval: 30_000,
+		...AGENT_POLL,
 	})
 }
 

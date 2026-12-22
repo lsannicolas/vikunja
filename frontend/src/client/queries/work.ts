@@ -12,7 +12,15 @@ import {PROJECT_VIEW_KINDS} from '@/constants/projectView'
 import {contextMutationOptions} from './contextMutation'
 import {bucketsQuery} from './kanban'
 import type {ProjectResponse} from './projects'
-import {type Lease, type LeaseBoard, leaseBoardQuery, leaseKeys, refreshBoards, useReleaseLeaseMutation} from './leases'
+import {
+	AGENT_POLL,
+	type Lease,
+	type LeaseBoard,
+	leaseBoardQuery,
+	leaseKeys,
+	refreshBoards,
+	useReleaseLeaseMutation,
+} from './leases'
 import {useMoveTaskMutation} from './taskMutations'
 
 // The Work project's identifier: its items are SL-1, SL-2, ...
@@ -75,7 +83,7 @@ export function workItemQuery(taskId: number) {
 		queryFn: async (): Promise<WorkItem> => (await client.get({url: `/work/${taskId}`})).data as WorkItem,
 		enabled: taskId > 0,
 		// Agents note, add PRs and finish while the task is open.
-		refetchInterval: 30_000,
+		...AGENT_POLL,
 	})
 }
 
