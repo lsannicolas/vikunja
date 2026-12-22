@@ -214,3 +214,38 @@ func TestSessionEndAndLapseWakeWaitersAndRespectScopedLeases(t *testing.T) {
 	assert.Equal(t, "feat/sparks-wheel", ready[0].WakeBranch)
 	assert.Equal(t, "1234567890abcdef", ready[0].WakeSHA)
 }
+
+func TestSessionListGroupsHandoffsBySession(t *testing.T) {
+	db.LoadAndAssertFixtures(t)
+	ctx := t.Context()
+	want := map[int64][]string{}
+	for _, titles := range [][]string{{"a", "b"}, {}, {"c"}} {
+		sess, err := StartAgentSession(ctx, leaseUser, &AgentSessionRequest{
+			Holder: "T3",
+			Title:  "Session",
+			Repo:   "nexus",
+		})
+		require.NoError(t, err)
+		want[sess.ID] = titles
+		for _, title := range titles {
+			_, err := CreateSessionHandoff(ctx, leaseUser, sess.ID, &SessionHandoffRequest{
+				FromHolder: "peer",
+				Title:      title,
+				Ask:        "carry it",
+			})
+			require.NoError(t, err)
+		}
+	}
+
+	list, err := ListAgentSessions(ctx, leaseUser, "", "nexus", nil)
+	require.NoError(t, err)
+	require.Len(t, list, 3)
+	for _, sess := range list {
+		require.NotNil(t, sess.Handoffs, "no handoffs is [], not null")
+		got := []string{}
+		for _, h := range sess.Handoffs {
+			got = append(got, h.Title)
+		}
+		assert.Equal(t, want[sess.ID], got)
+	}
+}

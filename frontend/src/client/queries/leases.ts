@@ -23,7 +23,11 @@ export type Lease = {
 	holder: string
 	title: string
 	repos: string[]
+	paths: string[]
+	branch?: string
+	pr_url?: string
 	sweep: string
+	thread_id?: string
 	thread_url: string
 	state: 'active' | 'review' | 'released' | 'lapsed'
 	expires_at: string
@@ -43,10 +47,16 @@ export type LeaseWaiter = {
 	holder: string
 	title: string
 	repos: string[]
+	paths: string[]
+	thread_id?: string
 	thread_url: string
+	blocked_by_lease_id?: number
+	blocked_by_session_id?: number
+	wake_on?: 'merge' | 'review'
 	task_id: number
 	created_at: string
-	state: 'waiting'
+	state: 'waiting' | 'ready_to_wake'
+	ready_at?: string
 }
 
 export type LeaseBoard = {
@@ -54,13 +64,19 @@ export type LeaseBoard = {
 	waiters: LeaseWaiter[]
 }
 
+// Agents change these while they are open. The poll stops in a hidden tab, so coming back reads them at once.
+export const AGENT_POLL = {
+	refetchInterval: 30_000,
+	refetchOnWindowFocus: 'always',
+} as const
+
 export const leaseKeys = {
 	all: ['leases'] as const,
 	board: () => [...leaseKeys.all, 'board'] as const,
 }
 
-async function getLeases<T>(state: string): Promise<T[]> {
-	const {data} = await client.get({url: '/leases', query: {state}})
+async function getList<T>(url: string, state: string): Promise<T[]> {
+	const {data} = await client.get({url, query: {state}})
 	return (data ?? []) as T[]
 }
 
@@ -69,15 +85,16 @@ export function leaseBoardQuery(enabled: MaybeRefOrGetter<boolean>) {
 		queryKey: leaseKeys.board(),
 		queryFn: async (): Promise<LeaseBoard> => {
 			const [active, done, waiters] = await Promise.all([
-				getLeases<Lease>('active'),
-				getLeases<Lease>('done'),
-				getLeases<LeaseWaiter>('waiting'),
+				getList<Lease>('/leases', 'active'),
+				getList<Lease>('/leases', 'done'),
+				// A waiter keeps its card until its agent is told, so the ready ones are read too.
+				getList<LeaseWaiter>('/leases/waiters', 'open'),
 			])
 			return {leases: [...active, ...done], waiters}
 		},
 		enabled: () => toValue(enabled),
 		// Agents move cards while the board is open.
-		refetchInterval: 30_000,
+		...AGENT_POLL,
 	})
 }
 

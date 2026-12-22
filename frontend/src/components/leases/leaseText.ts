@@ -4,7 +4,7 @@ import {nextTick} from 'vue'
 import type {Lease, LeaseBoard, LeaseWaiter} from '@/client/queries/leases'
 
 export function isWaiter(x: Lease | LeaseWaiter): x is LeaseWaiter {
-	return x.state === 'waiting'
+	return x.state === 'waiting' || x.state === 'ready_to_wake'
 }
 
 // "T3 thread" -> "T3", "Mac · Claude Code" -> "M"
@@ -89,6 +89,12 @@ export function prsText(l: Lease): string {
 	return l.prs_done > 0 ? `${l.prs_done} PRs merged` : ''
 }
 
+// "home-microservices#861" for a GitHub pull request, else the whole URL.
+export function prName(url: string): string {
+	const m = url.match(/github\.com\/[^/]+\/([^/]+)\/pull\/(\d+)/)
+	return m ? `${m[1]}#${m[2]}` : url
+}
+
 const MINUTE = 60_000
 // Agents renew a held lease about once an hour (docs/leases.md); the card says when the next renew is due.
 export const RENEW_EVERY_MINUTES = 60
@@ -133,15 +139,43 @@ export function releaseQuestion(ref: string, to?: string): string {
 	return to && to !== 'Ready' ? `Release ${ref} and move it to ${to}?` : `Release ${ref} to Ready?`
 }
 
-// The held leases a parked request waits behind: those holding any of its repos.
+// The paths a lease or a parked request is limited to, or none when it covers its whole repos.
+export function scopedPaths(x: {paths?: string[]}): string[] {
+	return x.paths?.includes('*') ? [] : x.paths ?? []
+}
+
+// The server's PathsOverlap: the same path, or one inside the other.
+function pathsOverlap(a: string[], b: string[]): boolean {
+	if (!a.length || !b.length) return true
+	return a.some(x => b.some(y => x === y || x.startsWith(`${y}/`) || y.startsWith(`${x}/`)))
+}
+
+// Whether a parked request waits behind a held lease, by the server's rule: the lease it named, or else any lease of
+// another thread on its repos and paths. A request to wake on review does not wait behind a lease in review.
+function waitsBehind(w: LeaseWaiter, l: Lease): boolean {
+	if (w.state !== 'waiting') return false
+	if (l.state !== 'active' && (l.state !== 'review' || w.wake_on === 'review')) return false
+	if (w.blocked_by_lease_id) return w.blocked_by_lease_id === l.id
+	if (w.blocked_by_session_id || (w.thread_id && w.thread_id === l.thread_id)) return false
+	return l.repos.some(r => w.repos.includes(r)) && pathsOverlap(scopedPaths(w), scopedPaths(l))
+}
+
+// The held leases a parked request waits behind.
 export function blockers(w: LeaseWaiter, board: LeaseBoard | undefined): Lease[] {
-	return (board?.leases ?? []).filter(l =>
-		(l.state === 'active' || l.state === 'review') && l.repos.some(r => w.repos.includes(r)))
+	return (board?.leases ?? []).filter(l => waitsBehind(w, l))
 }
 
 // The parked requests waiting on a held lease.
 export function waitingOn(l: Lease, board: LeaseBoard | undefined): LeaseWaiter[] {
-	return (board?.waiters ?? []).filter(w => w.repos.some(r => l.repos.includes(r)))
+	return (board?.waiters ?? []).filter(w => waitsBehind(w, l))
+}
+
+// What a parked request waits for: "sweep/fleet-block and 2 more", '' when no held lease is in its way.
+export function waitsOn(w: LeaseWaiter, board: LeaseBoard | undefined): string {
+	const [first, ...more] = blockers(w, board)
+	if (!first) return w.state === 'waiting' && w.blocked_by_session_id ? `session ${w.blocked_by_session_id}` : ''
+	const name = first.sweep ? `sweep/${first.sweep}` : first.title
+	return more.length ? `${name} and ${more.length} more` : name
 }
 
 const EVENT_TEXT: Record<string, string> = {
@@ -155,6 +189,7 @@ const EVENT_TEXT: Record<string, string> = {
 
 export function eventText(kind: string, note: string, l: Lease): string {
 	if (kind === 'progress') return note
+	if (kind === 'scoped') return note.replace(/^paths: /, 'Scope is now ').replace(/ \*$/, ' the whole repo')
 	if (kind === 'acquired') return `Acquired ${l.repos.length} ${l.repos.length === 1 ? 'repo' : 'repos'}`
 	return EVENT_TEXT[kind] ?? kind
 }

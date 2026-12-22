@@ -205,7 +205,7 @@ import {
 	CLAIM_COLUMNS, type WorkItem, moveFailure, useClearLapseMutation, useWorkClaim, useWorkColumns, useWorkMove, workItemQuery,
 } from '@/client/queries/work'
 import ReleaseAsk from '@/components/leases/ReleaseAsk.vue'
-import {claimTime, clock, holderParts, oneHourMore, releaseQuestion, when} from '@/components/leases/leaseText'
+import {claimTime, clock, holderParts, oneHourMore, prName, releaseQuestion, when} from '@/components/leases/leaseText'
 import {useGlobalNow} from '@/composables/useGlobalNow'
 import WorkMove from './WorkMove.vue'
 
@@ -228,12 +228,6 @@ const merged = computed(() => {
 	const c = claim.value ?? lapse.value
 	return c && c.prs_total > 0 ? `${c.prs_done} of ${c.prs_total} merged` : ''
 })
-
-// "home-microservices#861" for a GitHub pull request, else the whole URL.
-function prName(url: string): string {
-	const m = url.match(/github\.com\/[^/]+\/([^/]+)\/pull\/(\d+)/)
-	return m ? `${m[1]}#${m[2]}` : url
-}
 
 const {view, buckets} = useWorkColumns(projectId)
 const readyBucket = computed(() => buckets.value.find(b => b.title === 'Ready'))

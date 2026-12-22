@@ -51,6 +51,8 @@ const (
 	WaiterStateWaiting     = "waiting"
 	WaiterStateReadyToWake = "ready_to_wake"
 	WaiterStateNotified    = "notified"
+	// waiterFilterOpen lists the waiters still on the board: waiting and ready_to_wake.
+	waiterFilterOpen = "open"
 
 	WakeOnMerge  = "merge"
 	WakeOnReview = "review"
@@ -705,7 +707,10 @@ func takeLease(s *xorm.Session, l *Lease, keys []string) error {
 	if err := addLeaseEvent(s, l.ID, "acquired", "", 0, 0); err != nil {
 		return err
 	}
-	return syncLeaseCard(s, l)
+	if err := syncLeaseCard(s, l); err != nil {
+		return err
+	}
+	return addLeaseEvents(s, []*Lease{l})
 }
 
 // getOwnedLease loads a lease of this owner; someone else's lease is reported as missing.
@@ -744,7 +749,10 @@ func RenewLease(ctx context.Context, a *user.User, id int64, ttl int) (lease *Le
 			return err
 		}
 		lease = l
-		return syncLeaseCard(s, l)
+		if err := syncLeaseCard(s, l); err != nil {
+			return err
+		}
+		return addLeaseEvents(s, []*Lease{l})
 	})
 	return lease, err
 }
@@ -787,7 +795,10 @@ func ReportLeaseProgress(ctx context.Context, a *user.User, id int64, p *LeasePr
 			return err
 		}
 		lease = l
-		return syncLeaseCard(s, l)
+		if err := syncLeaseCard(s, l); err != nil {
+			return err
+		}
+		return addLeaseEvents(s, []*Lease{l})
 	})
 	return lease, err
 }
@@ -941,7 +952,12 @@ func normalizeWaiterDefaults(w *LeaseWaiter) {
 	}
 }
 
-// hasActiveBlockerForWaiter reports whether any active lease or session still overlaps the waiter's scope.
+// ownWork reports whether a lease or session belongs to the waiter's own thread. It must not keep that thread asleep.
+func (w *LeaseWaiter) ownWork(threadID string) bool {
+	return w.ThreadID != "" && w.ThreadID == threadID
+}
+
+// hasActiveBlockerForWaiter reports whether another thread's active lease or session still overlaps the waiter's scope.
 func hasActiveBlockerForWaiter(s *xorm.Session, w *LeaseWaiter, ignoreReviewLeases bool) (bool, error) {
 	wPaths := normalizedOrWildcard(w.Paths)
 	held, err := currentRepoLeases(s)
@@ -949,7 +965,7 @@ func hasActiveBlockerForWaiter(s *xorm.Session, w *LeaseWaiter, ignoreReviewLeas
 		return false, err
 	}
 	for _, l := range held {
-		if ignoreReviewLeases && l.State == LeaseStateReview {
+		if (ignoreReviewLeases && l.State == LeaseStateReview) || w.ownWork(l.ThreadID) {
 			continue
 		}
 		if reposIntersect(w.Repos, l.Repos) && PathsOverlap(wPaths, normalizedOrWildcard(l.Paths)) {
@@ -961,6 +977,9 @@ func hasActiveBlockerForWaiter(s *xorm.Session, w *LeaseWaiter, ignoreReviewLeas
 		return false, err
 	}
 	for _, sess := range activeSessions {
+		if w.ownWork(sess.ThreadID) {
+			continue
+		}
 		if slices.Contains(w.Repos, sess.Repo) && PathsOverlap(wPaths, normalizedOrWildcard(sess.Paths)) {
 			return true, nil
 		}
@@ -977,6 +996,45 @@ func markWaiterReady(s *xorm.Session, w *LeaseWaiter, reason, branch, prURL, sha
 	w.ReadyAt = &at
 	_, err := s.ID(w.ID).Cols("state", "wake_reason", "wake_branch", "wake_pr_url", "wake_sha", "ready_at").Update(w)
 	return err
+}
+
+// readyIfUnblocked marks a new waiter ready when what it waits for has already happened. Its blocker can end between
+// the agent's 409 and its park, and no later release would wake it.
+func readyIfUnblocked(s *xorm.Session, w *LeaseWaiter, at time.Time) error {
+	onReview := w.WakeOn == WakeOnReview
+	reason, branch, prURL := LeaseStateReleased, "", ""
+	switch {
+	case w.BlockedByLeaseID != 0:
+		l := &Lease{}
+		has, err := s.ID(w.BlockedByLeaseID).Get(l)
+		if err != nil {
+			return err
+		}
+		if has && isHeld(l) && (!onReview || l.State != LeaseStateReview) {
+			return nil
+		}
+		if has && l.OwnerID == w.OwnerID {
+			reason, branch, prURL = l.State, l.Branch, l.PRURL
+		}
+	case w.BlockedBySessionID != 0:
+		sess := &AgentSession{}
+		has, err := s.ID(w.BlockedBySessionID).Get(sess)
+		if err != nil {
+			return err
+		}
+		if has && sess.State == AgentSessionStateActive {
+			return nil
+		}
+		if has && sess.OwnerID == w.OwnerID {
+			reason, branch, prURL = sess.State, sess.Branch, sess.PRURL
+		}
+	default:
+		blocked, err := hasActiveBlockerForWaiter(s, w, onReview)
+		if err != nil || blocked {
+			return err
+		}
+	}
+	return markWaiterReady(s, w, reason, branch, prURL, "", at)
 }
 
 func wakeWaitersForLease(s *xorm.Session, l *Lease, eventKind, branch, prURL, mergedSHA string, at time.Time) error {
@@ -1105,20 +1163,22 @@ func AddLeaseWaiter(ctx context.Context, a *user.User, r *LeaseRequest) (waiter 
 			return err
 		}
 		waiter.TaskID = taskID
-		_, err = s.ID(waiter.ID).Cols("task_id").Update(waiter)
-		return err
+		if _, err = s.ID(waiter.ID).Cols("task_id").Update(waiter); err != nil {
+			return err
+		}
+		return readyIfUnblocked(s, waiter, time.Now().UTC())
 	})
 	return waiter, err
 }
 
-// ListLeaseWaiters lists waiters by state (waiting, ready_to_wake, notified, or all), optionally filtered by repo/thread.
+// ListLeaseWaiters lists waiters by state (waiting, ready_to_wake, notified, open for the first two, or all), optionally filtered by repo/thread.
 func ListLeaseWaiters(ctx context.Context, a *user.User, state, repo, threadID string) (waiters []*LeaseWaiter, err error) {
 	state = strings.TrimSpace(state)
 	if state == "" {
 		state = WaiterStateWaiting
 	}
-	if state != WaiterStateWaiting && state != WaiterStateReadyToWake && state != WaiterStateNotified && state != "all" {
-		return nil, leaseInvalid(`state must be "waiting", "ready_to_wake", "notified" or "all"`)
+	if state != WaiterStateWaiting && state != WaiterStateReadyToWake && state != WaiterStateNotified && state != waiterFilterOpen && state != "all" {
+		return nil, leaseInvalid(`state must be "waiting", "ready_to_wake", "notified", "open" or "all"`)
 	}
 	repo = strings.TrimSpace(repo)
 	threadID = strings.TrimSpace(threadID)
@@ -1131,6 +1191,8 @@ func ListLeaseWaiters(ctx context.Context, a *user.User, state, repo, threadID s
 			q = q.And("(state = ? OR state = '')", WaiterStateWaiting)
 		case WaiterStateReadyToWake, WaiterStateNotified:
 			q = q.And("state = ?", state)
+		case waiterFilterOpen:
+			q = q.And("state <> ?", WaiterStateNotified)
 		}
 		if threadID != "" {
 			q = q.And("thread_id = ?", threadID)

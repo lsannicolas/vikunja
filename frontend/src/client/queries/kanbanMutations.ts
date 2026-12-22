@@ -1,8 +1,8 @@
 import {useMutation} from '@tanstack/vue-query'
-import {bucketsCreate, bucketsUpdate, bucketsDelete, projectViewTasksList, type Bucket} from '@/client/generated'
+import {bucketsCreate, bucketsUpdate, bucketsDelete, type Bucket} from '@/client/generated'
 import {contextMutationOptions} from './contextMutation'
-import {BUCKET_TASK_PARAMS, bucketKeys, kanbanKeys, normalizeBucket, type BoardData} from './kanban'
-import {normalizeTask, type TaskFilterParams} from './tasks'
+import {appendTasks, bucketKeys, fetchBucketPage, kanbanKeys, normalizeBucket, type BoardData} from './kanban'
+import type {TaskFilterParams} from './tasks'
 import {invalidateTaskMembership} from './taskCache'
 import {projectKeys} from './projects'
 
@@ -96,39 +96,21 @@ export function deleteBucketMutationOptions(successMessage?: string) {
 
 export function loadBucketPageMutationOptions() {
 	return contextMutationOptions({
-		mutationFn: async ({project, view, params, bucket, page}: {
+		mutationFn: (input: {
 			project: number,
 			view: number,
 			params: TaskFilterParams,
 			bucket: number,
 			page: number,
-		}) => (await projectViewTasksList({
-			path: {project, view},
-			query: {
-				...params,
-				...BUCKET_TASK_PARAMS,
-				page,
-				sort_by: ['position'],
-				order_by: ['asc'],
-				filter: `${params.filter ? `(${params.filter}) && ` : ''}bucket_id = ${bucket}`,
-			},
-		})).data,
-		onSuccess: (data, {project, view, params, bucket, page}, client) => client.setQueryData<BoardData>(
+		}) => fetchBucketPage(input),
+		onSuccess: (tasks, {project, view, params, bucket, page}, client) => client.setQueryData<BoardData>(
 			kanbanKeys.board(project, view, params),
 			current => {
 				if (!current || (current.pages[bucket] ?? 1) !== page - 1) return current
 				return {
 					...current,
 					buckets: current.buckets.map(item => item.id === bucket
-						? {
-							...item,
-							tasks: [
-								...item.tasks,
-								...(data.items ?? [])
-									.map(normalizeTask)
-									.filter(task => !item.tasks.some(old => old.id === task.id)),
-							],
-						}
+						? {...item, tasks: appendTasks(item.tasks, tasks)}
 						: item),
 					pages: {...current.pages, [bucket]: page},
 				}

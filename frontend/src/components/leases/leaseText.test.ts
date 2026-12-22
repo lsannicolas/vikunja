@@ -1,7 +1,18 @@
 import {describe, expect, it} from 'vitest'
 
-import type {Lease} from '@/client/queries/leases'
-import {claimTime, clock, holderParts, holderWords, lapseText, releaseQuestion} from './leaseText'
+import type {Lease, LeaseWaiter} from '@/client/queries/leases'
+import {
+	blockers,
+	claimTime,
+	clock,
+	eventText,
+	holderParts,
+	holderWords,
+	lapseText,
+	releaseQuestion,
+	waitingOn,
+	waitsOn,
+} from './leaseText'
 
 const MIN = 60_000
 const T0 = Date.parse('2026-12-13T12:00:00Z')
@@ -12,7 +23,7 @@ const iso = (minutes: number) => at(minutes).toISOString()
 function claim(ttl: number, renewals: {at: number, ttl: number}[] = []): Lease {
 	const last = renewals.at(-1)
 	return {
-		id: 7, holder: 'T3 · Fleet block sweep', title: 'SL-12: Fleet block', repos: [], sweep: '', thread_url: '',
+		id: 7, holder: 'T3 · Fleet block sweep', title: 'SL-12: Fleet block', repos: [], paths: [], sweep: '', thread_url: '',
 		state: 'active', expires_at: iso(last ? last.at + last.ttl : ttl), prs_done: 2, prs_total: 3, note: '',
 		task_id: 0, work_item: 12, created_at: iso(0),
 		events: [
@@ -89,5 +100,59 @@ describe("Release's question", () => {
 		expect(releaseQuestion('SL-12')).toBe('Release SL-12 to Ready?')
 		expect(releaseQuestion('SL-12', 'Ready')).toBe('Release SL-12 to Ready?')
 		expect(releaseQuestion('SL-12', 'Done')).toBe('Release SL-12 and move it to Done?')
+	})
+})
+
+describe('what a parked request waits on', () => {
+	const lease = (id: number, more: Partial<Lease>): Lease => ({
+		...claim(240),
+		id,
+		title: `Lease ${id}`,
+		repos: ['nexus'],
+		paths: ['*'],
+		...more,
+	})
+	const waiter = (more: Partial<LeaseWaiter> = {}) => ({
+		id: 1,
+		state: 'waiting',
+		repos: ['nexus'],
+		paths: ['web/chats'],
+		thread_id: 'mine',
+		...more,
+	}) as LeaseWaiter
+
+	it('is only the leases whose paths overlap its own', () => {
+		const inside = lease(1, {paths: ['web/chats/dock.js']})
+		const beside = lease(2, {paths: ['web/chats-old']})
+		const board = {leases: [beside, inside], waiters: [waiter()]}
+		expect(blockers(waiter(), board)).toEqual([inside])
+		expect(waitingOn(inside, board)).toHaveLength(1)
+		expect(waitingOn(beside, board)).toHaveLength(0)
+	})
+
+	it('is the lease it named, and never its own thread', () => {
+		const board = {leases: [lease(1, {thread_id: 'mine'}), lease(2, {}), lease(3, {repos: ['ui-kit']})], waiters: []}
+		expect(blockers(waiter(), board).map(l => l.id)).toEqual([2])
+		expect(blockers(waiter({blocked_by_lease_id: 3}), board).map(l => l.id)).toEqual([3])
+	})
+
+	it('leaves out a lease in review when it wakes on review', () => {
+		const board = {leases: [lease(1, {state: 'review'})], waiters: []}
+		expect(blockers(waiter(), board)).toHaveLength(1)
+		expect(blockers(waiter({wake_on: 'review'}), board)).toHaveLength(0)
+	})
+
+	it('counts the leases behind the first, and is nothing once it is ready', () => {
+		const board = {leases: [lease(1, {}), lease(2, {}), lease(3, {})], waiters: []}
+		expect(waitsOn(waiter(), board)).toBe('Lease 1 and 2 more')
+		expect(waitsOn(waiter({state: 'ready_to_wake'}), board)).toBe('')
+		expect(waitsOn(waiter({blocked_by_session_id: 9}), board)).toBe('session 9')
+	})
+})
+
+describe('the timeline', () => {
+	it('says a narrowed scope in words', () => {
+		expect(eventText('scoped', 'paths: web/a, web/b', claim(240))).toBe('Scope is now web/a, web/b')
+		expect(eventText('scoped', 'paths: *', claim(240))).toBe('Scope is now the whole repo')
 	})
 })

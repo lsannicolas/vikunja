@@ -21,7 +21,7 @@ POST   /leases/{id}/renew     {ttl_minutes?=240}   200 lease   404 unknown   410
 POST   /leases/{id}/progress  {note, prs_done?, prs_total?}   200 lease (appends to the timeline)   404/410 as renew
 DELETE /leases/{id}           {state?: "released"|"review", branch?, pr_url?, merged_sha?, note?}  204  ("review": repos stay held until a later DELETE; matching waiters transition to ready_to_wake)
 GET    /leases?state=active|waiting|done   200 [lease...] (active includes review; done is the last 100)
-GET    /leases/waiters?state=waiting|ready_to_wake|notified|all&repo=<r>&thread_id=<t>   200 [waiter...]
+GET    /leases/waiters?state=waiting|ready_to_wake|notified|open|all&repo=<r>&thread_id=<t>   200 [waiter...] (open is waiting and ready_to_wake)
 POST   /leases/waiters        {holder, title, repos[], paths[]?, thread_id?, thread_url?, blocked_by_lease_id?, blocked_by_session_id?, wake_on?="merge"|"review", note?}   201 {id, ...}
 POST   /leases/waiters/{id}/notified   200 waiter (idempotently marks notified and clears the Waiting card)
 DELETE /leases/waiters/{id}   204   404 unknown
@@ -29,7 +29,8 @@ DELETE /leases/waiters/{id}   204   404 unknown
 
 A lease: `{id, holder, title, repos, sweep, thread_url, state (active|review|released|lapsed), expires_at,
 ended_at?, prs_done, prs_total, note, task_id, created_at, updated_at, events: [{kind, note, prs_done, prs_total,
-created_at}]}`. A waiter: `{id, holder, title, repos, thread_url, task_id, created_at, state: "waiting"}`.
+created_at}]}`. A waiter: `{id, holder, title, repos, thread_url, task_id, created_at, state}`, its state `waiting`, or
+`ready_to_wake` when nothing blocks it any more.
 
 Details the contract left open, as built:
 
@@ -59,6 +60,11 @@ Token permissions (group `leases`): `read_all`, `create`, `renew`, `progress`, `
   Setting `wake_on: "review"` wakes as soon as the blocker enters Review. Waiters transition atomically from `waiting`
   to `ready_to_wake` (carrying `wake_reason`, `wake_branch`, `wake_pr_url`, `wake_sha`), and T3 clients mark them
   `notified` via `POST /leases/waiters/{id}/notified` after waking the peer thread.
+- A waiter parked after its blocker already ended (or, with `wake_on: "review"`, already entered Review) is
+  `ready_to_wake` from the start: no later release would wake it. The same goes for a waiter that names no blocker and
+  whose scope nobody holds.
+- A waiter's own thread never blocks it: its sessions, leases and work claims (same `thread_id`) are left out when the
+  server, or the board, looks for what a waiter waits behind.
 - The transaction serializes the availability check and the write. SQLite serializes writers directly.
   MySQL and PostgreSQL use a temporary unique key in `lease_repos` until the transaction commits.
 - The board: the owner's project "Agent leases" (made on first use, kanban first) with buckets Waiting, Leased,
@@ -69,7 +75,10 @@ Token permissions (group `leases`): `read_all`, `create`, `renew`, `progress`, `
   on its title opens `LeaseSheet.vue`, where the owner can extend or release (the force-release override). Release asks first, in place,
   with Keep focused. A held lease's line says when it renews or ends, and turns to the warn colour with "renewal late"
   in its last renewal window; a lapsed lease is the warn colour too, a released one plain. Extend and Release keep the
-  focus while busy. The sheet's layers, inert page, Esc and focus return are docs/work.md's (Web UI, `FloatSheet.vue`).
+  focus while busy. A lease limited to paths shows them in its sheet, with its branch and latest pull request. A waiter
+  that is `ready_to_wake` keeps its card and says "free, agent not told yet". The board, its cards included, reads itself
+  again every 30 s, and at once when its tab is shown again. The sheet's layers, inert page, Esc and focus return are
+  docs/work.md's (Web UI, `FloatSheet.vue`).
 - A lease with `work_item` set is a claim on a Work item (docs/work.md): its card is the item on the Work board, so
   it has none here; renew, progress and DELETE work on it as on any lease.
 

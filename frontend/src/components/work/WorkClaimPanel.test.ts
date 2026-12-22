@@ -17,6 +17,7 @@ vi.mock('@/client/generated/client.gen', () => ({
 		get: vi.fn(async ({url, query}: {url: string, query?: {state?: string}}) => {
 			if (url.startsWith('/work/')) return {data: api.item}
 			if (url === '/leases') return {data: query?.state === 'active' ? api.leases : []}
+			if (url === '/leases/waiters') return {data: []}
 			throw new Error(`unexpected GET ${url}`)
 		}),
 		post: vi.fn(async ({url}: {url: string}) => {

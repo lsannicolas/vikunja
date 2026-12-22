@@ -1,5 +1,5 @@
 import {queryOptions, type QueryKey} from '@tanstack/vue-query'
-import {bucketsList, projectViewBucketsTasksList, type Bucket} from '@/client/generated'
+import {bucketsList, projectViewBucketsTasksList, projectViewTasksList, type Bucket} from '@/client/generated'
 import {normalizeTask, type TaskFilterParams, type TaskResponse} from './tasks'
 
 export const TASKS_PER_BUCKET = 25
@@ -71,20 +71,60 @@ export function bucketsQuery(project: number, view: number) {
 	})
 }
 
+export async function fetchBucketPage({project, view, params, bucket, page, signal}: {
+	project: number,
+	view: number,
+	params: TaskFilterParams,
+	bucket: number,
+	page: number,
+	signal?: AbortSignal,
+}): Promise<TaskResponse[]> {
+	const {data} = await projectViewTasksList({
+		path: {project, view},
+		query: {
+			...params,
+			...BUCKET_TASK_PARAMS,
+			page,
+			sort_by: ['position'],
+			order_by: ['asc'],
+			filter: `${params.filter ? `(${params.filter}) && ` : ''}bucket_id = ${bucket}`,
+		},
+		signal,
+	})
+	return (data.items ?? []).map(normalizeTask)
+}
+
+export function appendTasks(tasks: TaskResponse[], more: TaskResponse[]): TaskResponse[] {
+	const known = new Set(tasks.map(task => task.id))
+	return [...tasks, ...more.filter(task => !known.has(task.id))]
+}
+
 export function kanbanQuery(project: number, view: number, params: TaskFilterParams = {}) {
 	return queryOptions({
 		queryKey: kanbanKeys.board(project, view, params),
-		queryFn: async ({signal}): Promise<BoardData> => {
+		queryFn: async ({client, queryKey, signal}): Promise<BoardData> => {
 			const {data} = await projectViewBucketsTasksList({
 				path: {project, view},
 				query: {...params, ...BUCKET_TASK_PARAMS},
 				signal,
 			})
 			const buckets = (data.items ?? []).map(normalizeBucket)
-			return {
-				buckets,
-				pages: Object.fromEntries(buckets.map(bucket => [bucket.id, 1])),
-			}
+			const pages: BoardData['pages'] = {}
+			// The board answers with one page per bucket. A refetch reads the pages scrolled into view again too, or the
+			// cards below the first page vanish. The cache is asked each time: a page can load during the refetch.
+			const loadedPages = (bucket: number) => client.getQueryData<BoardData>(queryKey)?.pages[bucket] ?? 1
+			await Promise.all(buckets.map(async bucket => {
+				let page = 1
+				while (page < loadedPages(bucket.id) && bucketHasMore(bucket)) {
+					page++
+					bucket.tasks = appendTasks(
+						bucket.tasks,
+						await fetchBucketPage({project, view, params, bucket: bucket.id, page, signal}),
+					)
+				}
+				pages[bucket.id] = page
+			}))
+			return {buckets, pages}
 		},
 		enabled: project !== 0 && view !== 0,
 	})
