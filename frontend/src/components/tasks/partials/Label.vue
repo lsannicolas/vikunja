@@ -15,6 +15,7 @@ const {getLabelStyles} = useLabelStyles()
 		:style="getLabelStyles(label)"
 		class="tag"
 	>
-		<span>{{ label.title }}</span>
+		<!-- Fork: a repo label reads as the repo's name, as on the Work cards. -->
+		<span>{{ label.title?.replace(/^repo:(?=.)/, '') }}</span>
 	</span>
 </template>

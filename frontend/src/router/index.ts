@@ -51,6 +51,7 @@ const router = createRouter({
 			path: '/',
 			name: 'home',
 			component: () => import('@/views/Home.vue'),
+			meta: {title: 'navigation.overview'},
 		},
 		{
 			path: '/:pathMatch(.*)*',
@@ -235,12 +236,14 @@ const router = createRouter({
 			path: '/tasks/:id',
 			name: 'task.detail',
 			component: () => import('@/views/tasks/TaskDetailView.vue'),
+			meta: {title: 'navigation.task'},
 			props: route => ({ taskId: Number(route.params.id as string) }),
 		},
 		{
 			path: '/tasks/by/upcoming',
 			name: 'tasks.range',
 			component: UpcomingTasks,
+			meta: {title: 'navigation.upcoming'},
 			props: route => ({
 				dateFrom: parseDateOrString(route.query.from as string, new Date()),
 				dateTo: parseDateOrString(route.query.to as string, getNextWeekDate()),
@@ -265,6 +268,7 @@ const router = createRouter({
 			path: '/projects',
 			name: 'projects.index',
 			component: () => import('@/views/project/ListProjects.vue'),
+			meta: {title: 'project.projects'},
 		},
 		{
 			path: '/projects/new',
@@ -409,6 +413,7 @@ const router = createRouter({
 			path: '/teams',
 			name: 'teams.index',
 			component: () => import('@/views/teams/ListTeams.vue'),
+			meta: {title: 'team.title'},
 		},
 		{
 			path: '/teams/new',
@@ -433,6 +438,7 @@ const router = createRouter({
 			path: '/labels',
 			name: 'labels.index',
 			component: () => import('@/views/labels/ListLabels.vue'),
+			meta: {title: 'label.title'},
 		},
 		{
 			path: '/labels/new',

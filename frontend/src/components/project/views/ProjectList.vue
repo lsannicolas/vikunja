@@ -31,7 +31,7 @@
 					class="has-overflow"
 				>
 					<AddTask
-						v-if="!project?.is_archived && canWrite"
+						v-if="canAdd"
 						ref="addTaskRef"
 						class="list-view__add-task d-print-none"
 						@tasksAdded="updateTaskList"
@@ -40,7 +40,7 @@
 					<Nothing v-if="ctaVisible && tasks.length === 0 && !loading">
 						{{ $t('project.list.empty') }}
 						<ButtonLink
-							v-if="(project?.id ?? 0) > 0 && canWrite"
+							v-if="canAdd"
 							@click="focusNewTaskInput()"
 						>
 							{{ $t('project.list.newTaskCta') }}
@@ -121,7 +121,9 @@ import {PERMISSIONS as Permissions} from '@/constants/permissions'
 import {eventToShortcutString} from '@/helpers/shortcut'
 import {calculateItemPosition} from '@/helpers/calculateItemPosition'
 import type {TaskResponse} from '@/client/queries/tasks'
+import {LEASE_BOARD_TITLE} from '@/client/queries/leases'
 import {isSavedFilterProject} from '@/client/queries/projects'
+import {WORK_IDENTIFIER} from '@/client/queries/work'
 
 import {useBaseStore} from '@/stores/base'
 import {useTaskDragState} from '@/composables/useTaskDragState'
@@ -140,6 +142,8 @@ const projectId = toRef(props, 'projectId')
 
 defineOptions({name: 'List'})
 
+const {currentProject: project} = useCurrentProject()
+
 const ctaVisible = ref(false)
 
 const drag = ref(false)
@@ -155,7 +159,8 @@ const {
 } = useTaskList(
 	() => projectId.value,
 	() => props.viewId,
-	{position: 'asc'},
+	// Fork: Work lists in the order agents take it, as its board does (docs/work.md).
+	() => project.value?.identifier === WORK_IDENTIFIER ? {priority: 'desc', id: 'asc'} : {position: 'asc'},
 	() => projectId.value === -1
 		? ['comment_count', 'is_unread']
 		: ['subtasks', 'comment_count', 'is_unread'],
@@ -176,13 +181,15 @@ const isPositionSorting = computed(() => 'position' in sortByParam.value)
 const baseStore = useBaseStore()
 const {setDraggedTask} = useTaskDragState()
 const {handleTaskDropToProject} = useTaskDragToProject()
-const {currentProject: project} = useCurrentProject()
 
 const canWrite = computed(() => {
 	return typeof project.value?.max_permission === 'number' &&
 		project.value.max_permission > Permissions.READ &&
 		project.value.id > 0
 })
+
+// Fork: agent leases come from the lease API, never from here.
+const canAdd = computed(() => canWrite.value && !project.value?.is_archived && project.value?.title !== LEASE_BOARD_TITLE)
 
 const isPseudoProject = computed(() => isSavedFilterProject(project.value) || project.value?.id === -1)
 

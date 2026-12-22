@@ -218,4 +218,23 @@ function showDeleteDialoge(label: Label) {
 		block-size: .5rem;
 	}
 }
+
+@media (pointer: coarse) {
+	.labels-list .tag {
+		block-size: auto;
+		min-block-size: 44px;
+	}
+
+	.label-edit-button {
+		inline-size: 44px;
+		block-size: 44px;
+		margin-inline-end: -.75em;
+		background-color: transparent;
+		color: inherit;
+
+		.icon {
+			block-size: 1rem;
+		}
+	}
+}
 </style>

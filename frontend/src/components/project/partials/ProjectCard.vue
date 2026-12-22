@@ -201,6 +201,24 @@ const textOnlyDescription = computed(() => htmlToPreviewText(props.project.descr
 	}
 }
 
+@media (pointer: coarse) {
+	.project-actions {
+		gap: 0;
+		inset-block-start: 0;
+		inset-inline-end: 0;
+	}
+
+	.project-actions .favorite,
+	.project-actions :deep(.dropdown-trigger) {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		inline-size: 44px;
+		block-size: 44px;
+		padding: 0;
+	}
+}
+
 @media(hover: hover) and (pointer: fine) {
 	.project-card .favorite,
 	.project-card .settings-dropdown {

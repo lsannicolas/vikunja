@@ -125,9 +125,17 @@ function checkOverflow() {
 	if (!switchView || !switchViewContainerRef.value) {
 		return
 	}
-	const buttonsWidth = switchView.scrollWidth
-	const containerWidth = switchViewContainerRef.value.clientWidth
-	isOverflowing.value = buttonsWidth > containerWidth
+	const container = switchViewContainerRef.value
+	// What the row's other controls take; the dropdown stands in for the switcher, so it is not one of them.
+	const others = [...container.children]
+		.filter(el => el !== switchView && !el.classList.contains('switch-view-dropdown'))
+		.reduce((width, el) => width + (el as HTMLElement).offsetWidth + (parseFloat(getComputedStyle(container).columnGap) || 0), 0)
+	// Hidden, the switcher spans the whole row, so its buttons say how wide it wants to be.
+	const {paddingInlineStart, paddingInlineEnd} = getComputedStyle(switchView)
+	const edges = [...switchView.children].map(el => el.getBoundingClientRect())
+	const buttonsWidth = Math.max(...edges.map(e => e.right)) - Math.min(...edges.map(e => e.left))
+		+ (parseFloat(paddingInlineStart) || 0) + (parseFloat(paddingInlineEnd) || 0)
+	isOverflowing.value = Math.ceil(buttonsWidth) > container.clientWidth - others
 	overflowChecked.value = true
 }
 
@@ -192,9 +200,31 @@ function getViewRoute(view: ProjectView) {
 	gap: 1rem;
 	
 	@media screen and (max-width: $tablet) {
-		justify-content: center;
-		flex-direction: column;
+		gap: .5rem;
+
+		.switch-view-dropdown-trigger {
+			min-block-size: 44px;
+			padding-inline: 14px;
+		}
+
+		// The controls share the switcher's row, so a phone shows their icons only. The words stay for screen readers.
+		:deep(.filter-container .button) {
+			min-inline-size: 44px;
+
+			> .icon + span {
+				position: absolute;
+				inline-size: 1px;
+				block-size: 1px;
+				overflow: hidden;
+				clip-path: inset(50%);
+				white-space: nowrap;
+			}
+		}
 	}
+}
+
+.switch-view {
+	flex: none;
 }
 
 .switch-view--hidden {

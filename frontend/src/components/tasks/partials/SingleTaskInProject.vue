@@ -556,6 +556,17 @@ defineExpose({
 		}
 	}
 
+	@media (pointer: coarse) {
+		.favorite {
+			display: inline-flex;
+			align-items: center;
+			justify-content: center;
+			flex: none;
+			inline-size: 44px;
+			block-size: 44px;
+		}
+	}
+
 	@media(hover: hover) and (pointer: fine) {
 		& .favorite {
 			opacity: 0;
