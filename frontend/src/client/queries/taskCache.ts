@@ -206,7 +206,7 @@ export async function invalidateTaskMembership(
 	await Promise.all([
 		client.invalidateQueries({queryKey: taskKeys.lists, refetchType}),
 		client.invalidateQueries({queryKey: taskKeys.allLists, refetchType}),
-		// Refetching a board returns only the first page per bucket, so mutations patch it instead of refetching.
+		// Refetching a board costs a request per page scrolled into view, so mutations patch it instead.
 		client.invalidateQueries({queryKey: kanbanKeys.all, refetchType: 'none'}),
 		...(id === undefined ? [] : [client.invalidateQueries({queryKey: [...taskKeys.details, id], refetchType})]),
 	])

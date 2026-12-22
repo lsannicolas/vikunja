@@ -1,6 +1,6 @@
 import {beforeEach, describe, expect, it, vi} from 'vitest'
 import {QueryClient, QueryObserver} from '@tanstack/vue-query'
-import {bucketHasMore, bucketKeys, kanbanKeys, type BoardData} from './kanban'
+import {bucketHasMore, bucketKeys, kanbanKeys, kanbanQuery, type BoardData} from './kanban'
 import {projectKeys} from './projects'
 import {
 	createBucketMutationOptions,
@@ -13,6 +13,7 @@ const sdk = vi.hoisted(() => ({
 	bucketsCreate: vi.fn(),
 	bucketsDelete: vi.fn(),
 	bucketsUpdate: vi.fn(),
+	projectViewBucketsTasksList: vi.fn(),
 	projectViewTasksList: vi.fn(),
 }))
 vi.mock('@/client/generated', () => sdk)
@@ -47,6 +48,48 @@ describe('board mutations', () => {
 			pages: {3: 2, 4: 1},
 		})
 		expect(board.buckets.map(bucketHasMore)).toEqual([false, false])
+	})
+
+	it('keeps the pages scrolled into view when the board is read again', async () => {
+		const client = new QueryClient()
+		const key = kanbanKeys.board(1, 2)
+		client.setQueryData(key, {
+			buckets: [
+				{id: 3, count: 3, tasks: [{id: 1}, {id: 2}, {id: 9}]},
+				{id: 4, count: 5, tasks: [{id: 5}]},
+			],
+			pages: {3: 3, 4: 1},
+		})
+		sdk.projectViewBucketsTasksList.mockResolvedValue({data: {items: [
+			{id: 3, count: 3, tasks: [{id: 7}]},
+			{id: 4, count: 5, tasks: [{id: 5}]},
+		]}})
+		// Card 7 is new on top, so page 2 repeats a card of the page before it.
+		sdk.projectViewTasksList.mockResolvedValueOnce({data: {items: [{id: 7}, {id: 1}]}})
+		sdk.projectViewTasksList.mockResolvedValueOnce({data: {items: [{id: 2}]}})
+
+		const board = await client.fetchQuery({...kanbanQuery(1, 2), staleTime: 0})
+
+		expect(board.buckets.map(bucket => bucket.tasks.map(task => task.id))).toEqual([[7, 1, 2], [5]])
+		expect(board.pages).toEqual({3: 3, 4: 1})
+		expect(sdk.projectViewTasksList.mock.calls.map(([{query}]) => [query.page, query.filter])).toEqual([
+			[2, 'bucket_id = 3'],
+			[3, 'bucket_id = 3'],
+		])
+	})
+
+	it('drops a page that a shorter bucket no longer has', async () => {
+		const client = new QueryClient()
+		client.setQueryData(kanbanKeys.board(1, 2), {
+			buckets: [{id: 3, count: 2, tasks: [{id: 1}, {id: 2}]}],
+			pages: {3: 2},
+		})
+		sdk.projectViewBucketsTasksList.mockResolvedValue({data: {items: [{id: 3, count: 1, tasks: [{id: 1}]}]}})
+
+		const board = await client.fetchQuery({...kanbanQuery(1, 2), staleTime: 0})
+
+		expect(board.pages).toEqual({3: 1})
+		expect(sdk.projectViewTasksList).not.toHaveBeenCalled()
 	})
 
 	it('ignores a bucket page that arrives out of order', async () => {
