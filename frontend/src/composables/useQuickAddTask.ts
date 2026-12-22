@@ -8,7 +8,9 @@ import {
 	useAddTaskLabelMutation,
 } from '@/client/queries/taskMutations'
 import {ensureLabels, refreshLabels, getLabelByExactTitle, useCreateLabelMutation} from '@/client/queries/labels'
-import {ensureProjects, findProjectByExactTitle} from '@/client/queries/projects'
+import {LEASE_BOARD_TITLE} from '@/client/queries/leases'
+import {ensureProjects, findProjectByExactTitle, projectsQuery} from '@/client/queries/projects'
+import {queryClient} from '@/client/queryClient'
 import {searchProjectUsers} from '@/client/queries/userSearch'
 import {useAuthStore} from '@/stores/auth'
 import {useConfigStore} from '@/stores/config'
@@ -45,15 +47,23 @@ export function useQuickAddTask() {
 	const config = useConfigStore()
 	const router = useRouter()
 
+	// Fork: agent leases come from the lease API. A task added while that board is open goes to the default project.
+	// The sidebar has the projects loaded; a list that failed to load must not hold up the task.
+	function notLeaseBoard(id: number) {
+		const projects = queryClient.getQueryData(projectsQuery().queryKey)?.projects ?? []
+		if (projects.find(item => item.id === id)?.title !== LEASE_BOARD_TITLE) return id
+		return auth.settings.default_project_id ?? 0
+	}
+
 	async function findProjectId({project, projectId}: {project?: string | null, projectId: number}) {
 		if (project) {
 			const {projects} = await ensureProjects()
 			const found = findProjectByExactTitle(projects, project)
 				?? projects.find(item => item.identifier?.toLowerCase() === project.toLowerCase())
-			if (found?.id) return found.id
+			if (found?.id && found.title !== LEASE_BOARD_TITLE) return found.id
 		}
 		const routeProjectId = Number(router.currentRoute.value.params.projectId)
-		const id = routeProjectId > 0 ? routeProjectId : projectId
+		const id = notLeaseBoard(routeProjectId > 0 ? routeProjectId : projectId)
 		if (id <= 0) throw new Error('NO_PROJECT')
 		return id
 	}

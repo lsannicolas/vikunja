@@ -1,5 +1,5 @@
 import {describe, it, expect, beforeEach, afterEach, vi} from 'vitest'
-import {defineComponent, h, nextTick} from 'vue'
+import {defineComponent, h, nextTick, ref, type MaybeRefOrGetter} from 'vue'
 import {mount, flushPromises, enableAutoUnmount} from '@vue/test-utils'
 import {setActivePinia, createPinia} from 'pinia'
 import {createRouter, createMemoryHistory, RouterView, type Router} from 'vue-router'
@@ -46,7 +46,7 @@ beforeEach(() => {
 	)
 })
 
-import {useTaskList, buildStoredQuery} from './useTaskList'
+import {useTaskList, buildStoredQuery, type SortBy} from './useTaskList'
 import {useViewFiltersStore} from '@/stores/viewFilters'
 
 enableAutoUnmount(afterEach)
@@ -178,12 +178,12 @@ describe('useTaskList error reporting', () => {
 	})
 })
 
-async function mountRoutedTaskList() {
+async function mountRoutedTaskList(defaultSort: MaybeRefOrGetter<SortBy> = {position: 'asc'}, path = '/projects/1/11') {
 	let taskList: ReturnType<typeof useTaskList>
 	const List = defineComponent({
 		props: {projectId: {type: Number, required: true}, viewId: {type: Number, required: true}},
 		setup(props) {
-			taskList = useTaskList(() => props.projectId, () => props.viewId, {position: 'asc'})
+			taskList = useTaskList(() => props.projectId, () => props.viewId, defaultSort)
 			return () => h('div')
 		},
 	})
@@ -199,7 +199,7 @@ async function mountRoutedTaskList() {
 			props: route => ({projectId: Number(route.params.projectId), viewId: Number(route.params.viewId)}),
 		}],
 	})
-	await router.push('/projects/1/11')
+	await router.push(path)
 	mount(defineComponent({render: () => h(RouterView)}), {global: {plugins: [router, [VueQueryPlugin, {queryClient}]]}})
 	await flushPromises()
 	return {router, taskList: taskList!}
@@ -232,6 +232,22 @@ describe('useTaskList navigation and pagination', () => {
 		expect(router.currentRoute.value.query.sort).toBe('due_date:asc')
 		expect(taskList.sortByParam.value).toEqual({due_date: 'asc'})
 		expect(taskList.currentPage.value).toBe(page)
+	})
+
+	it('keeps the page when the default sort arrives with the project, and resets it for a picked sort', async () => {
+		const defaultSort = ref<SortBy>({position: 'asc'})
+		const {taskList} = await mountRoutedTaskList(defaultSort, '/projects/1/11?page=3')
+
+		defaultSort.value = {priority: 'desc', id: 'asc'}
+		await flushPromises()
+		expect(taskList.currentPage.value).toBe(3)
+		expect(listRequests().at(-1)).toEqual(expect.objectContaining({
+			query: expect.objectContaining({sort_by: ['priority', 'id'], order_by: ['desc', 'asc'], page: 3}),
+		}))
+
+		taskList.sortByParam.value = {title: 'asc'}
+		await flushPromises()
+		expect(taskList.currentPage.value).toBe(1)
 	})
 
 	it('loads a restored saved query once and never with the pre-restore params', async () => {

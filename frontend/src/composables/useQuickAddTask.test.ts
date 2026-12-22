@@ -26,6 +26,8 @@ vi.mock('vue-router', async importOriginal => ({
 }))
 
 import {error} from '@/message'
+import {ensureProjects} from '@/client/queries/projects'
+import {queryClient as appQueryClient} from '@/client/queryClient'
 import {useQuickAddTask} from './useQuickAddTask'
 
 function quickAdd() {
@@ -48,6 +50,20 @@ describe('useQuickAddTask', () => {
 		sdk.projectsUsersSearch.mockResolvedValue({data: {items: []}})
 		sdk.projectsList.mockResolvedValue({data: {items: [], total_pages: 1}})
 		sdk.taskAssigneesCreate.mockResolvedValue({data: {}})
+	})
+
+	it('never adds a task to the agent leases board', async () => {
+		const items = [{id: 3, title: 'Agent leases'}, {id: 4, title: 'Work'}]
+		sdk.projectsList.mockResolvedValue({data: {items, total_pages: 1}})
+		appQueryClient.clear()
+		await ensureProjects()
+		const {findProjectId} = quickAdd()
+
+		// The signed-out store has no default project, so nothing is left to add to.
+		await expect(findProjectId({projectId: 3})).rejects.toThrow('NO_PROJECT')
+		expect(await findProjectId({project: 'Agent leases', projectId: 4})).toBe(4)
+		expect(await findProjectId({projectId: 4})).toBe(4)
+		appQueryClient.clear()
 	})
 
 	it('strips a matched assignee from the created title', async () => {

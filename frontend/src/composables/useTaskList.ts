@@ -190,7 +190,8 @@ export function useTaskList(
 	})
 
 	watch(
-		[params, sortBy, page],
+		// The sort the user picked, not the default: that one can arrive with the project, after the page in the URL.
+		[params, sortQuery, page],
 		([, , newPage], [, , oldPage]) => {
 			// A redundant page write can cancel the navigation restoring a saved sort.
 			if (newPage === oldPage && newPage !== 1) {
