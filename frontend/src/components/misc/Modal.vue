@@ -359,6 +359,10 @@ $modal-width: 1024px;
 		// the fullscreen mobile layout flows and scrolls in .modal-container
 		max-block-size: none;
 		overflow: visible;
+
+		[dir="rtl"] & {
+			transform: none;
+		}
 	}
 
 	.modal-header {
@@ -387,6 +391,10 @@ $modal-width: 1024px;
 		transform: none;
 		max-block-size: none;
 		overflow: visible;
+
+		[dir="rtl"] & {
+			transform: none;
+		}
 	}
 }
 

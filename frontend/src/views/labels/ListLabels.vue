@@ -50,11 +50,13 @@
 					</BaseButton>
 				</RouterLink>
 			</div>
-			<div
-				v-if="isLabelEdit"
-				class="column is-4"
+			<Modal
+				:enabled="isLabelEdit"
+				:aria-label="$t('label.edit.header')"
+				@close="isLabelEdit = false"
 			>
 				<Card
+					class="has-text-start"
 					:title="$t('label.edit.header')"
 					:show-close="true"
 					@close="() => isLabelEdit = false"
@@ -97,7 +99,7 @@
 						</div>
 					</form>
 				</Card>
-			</div>
+			</Modal>
 
 			<Modal
 				:enabled="showDeleteModal"
@@ -171,8 +173,13 @@ function deleteLabel(label?: Label) {
 	return deleteLabelMutation.mutateAsync(label)
 }
 
-function editLabelSubmit() {
-	return updateLabelMutation.mutateAsync(labelEditLabel.value)
+async function editLabelSubmit() {
+	const sent = labelEditLabel.value
+	await updateLabelMutation.mutateAsync(sent)
+	// Saving can take a while: the pop-up may show another label by then.
+	if (labelEditLabel.value === sent) {
+		isLabelEdit.value = false
+	}
 }
 
 function editLabel(label: Label) {

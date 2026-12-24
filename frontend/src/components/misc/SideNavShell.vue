@@ -1,6 +1,21 @@
 <template>
 	<div class="content-widescreen">
 		<div class="side-nav-shell">
+			<div class="select is-fullwidth navigation-select d-print-none">
+				<select
+					:aria-label="$t('navigation.section')"
+					:value="activeItem?.routeName"
+					@change="openSection"
+				>
+					<option
+						v-for="item in navigationItems"
+						:key="item.routeName"
+						:value="item.routeName"
+					>
+						{{ item.title }}
+					</option>
+				</select>
+			</div>
 			<nav class="navigation">
 				<ul>
 					<li
@@ -25,6 +40,7 @@
 					<li
 						v-for="({url, text}, index) in extraLinks"
 						:key="`extra-${index}`"
+						class="is-external"
 					>
 						<BaseButton
 							class="navigation-link is-flex is-align-items-center"
@@ -50,7 +66,8 @@
 </template>
 
 <script setup lang="ts">
-import {useRoute} from 'vue-router'
+import {computed} from 'vue'
+import {useRoute, useRouter} from 'vue-router'
 
 import BaseButton from '@/components/base/BaseButton.vue'
 
@@ -65,7 +82,7 @@ export interface SideNavExtraLink {
 	text: string
 }
 
-withDefaults(defineProps<{
+const props = withDefaults(defineProps<{
 	navigationItems: SideNavItem[]
 	extraLinks?: SideNavExtraLink[]
 	exact?: boolean
@@ -75,6 +92,13 @@ withDefaults(defineProps<{
 })
 
 const route = useRoute()
+const router = useRouter()
+
+const activeItem = computed(() => props.navigationItems.find(item => route.name === item.routeName || isAliasActive(item)))
+
+function openSection(event: Event) {
+	router.push({name: (event.target as HTMLSelectElement).value})
+}
 
 function isAliasActive(item: SideNavItem) {
 	return item.activeRouteNames?.includes(route.name as string) ?? false
@@ -97,6 +121,22 @@ function isAliasActive(item: SideNavItem) {
 	@media screen and (max-width: $tablet) {
 		inline-size: 100%;
 		padding-inline-start: 0;
+	}
+}
+
+.navigation-select {
+	display: none;
+	margin-block-end: 1rem;
+
+	@media screen and (max-width: $tablet) {
+		display: block;
+	}
+}
+
+// The select stands in for the list. Links that leave Slate are not sections, so they stay.
+.navigation li:not(.is-external) {
+	@media screen and (max-width: $tablet) {
+		display: none;
 	}
 }
 

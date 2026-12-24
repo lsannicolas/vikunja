@@ -50,4 +50,37 @@ describe('DatepickerWithRange predefined ranges', () => {
         expect((wrapper.vm as any).from).toBe('')
         expect((wrapper.vm as any).to).toBe('')
     })
+
+    describe('with a stored moment', () => {
+        const from = new Date(2026, 11, 24, 5, 50, 20).toISOString()
+        const to = new Date(2026, 11, 31, 5, 50, 20).toISOString()
+
+        function mountWith(dateFrom: Date | string, dateTo: Date | string) {
+            const wrapper = mount(DatepickerWithRange, {
+                props: {modelValue: {dateFrom, dateTo}},
+                global: {
+                    plugins: [i18n],
+                    stubs: {CalendarMonth: true, DatepickerShell: {template: '<div><slot /></div>'}},
+                },
+            })
+            return {wrapper, inputs: wrapper.findAll('input')}
+        }
+
+        it('shows a date and time and leaves the range alone', () => {
+            const {wrapper, inputs} = mountWith(from, new Date(to))
+            expect(inputs.map(i => i.element.value)).toEqual(['2026-12-24 05:50', '2026-12-31 05:50'])
+            expect(wrapper.emitted('update:modelValue')).toBeUndefined()
+        })
+
+        it('keeps the exact moment of the side that is not edited', async () => {
+            const {wrapper, inputs} = mountWith(from, to)
+            await inputs[1].setValue('2027-01-02')
+            expect(wrapper.emitted('update:modelValue')?.pop()).toEqual([{dateFrom: from, dateTo: '2027-01-02'}])
+        })
+
+        it('shows datemath and text it cannot read as they are', () => {
+            const {inputs} = mountWith('2026-12-24T05:50:20Z||+1d', '2026-12-99T05:50:20Z')
+            expect(inputs.map(i => i.element.value)).toEqual(['2026-12-24T05:50:20Z||+1d', '2026-12-99T05:50:20Z'])
+        })
+    })
 })
