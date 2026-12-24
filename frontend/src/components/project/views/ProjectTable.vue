@@ -263,7 +263,10 @@
 											{{ projectList.projects[t.project_id].title }}
 										</RouterLink>
 									</td>
-									<td v-if="activeColumns.title">
+									<td
+										v-if="activeColumns.title"
+										class="title-cell"
+									>
 										<TaskGlanceTooltip :task="t">
 											<RouterLink :to="taskDetailRoutes[t.id]">
 												{{ t.title }}

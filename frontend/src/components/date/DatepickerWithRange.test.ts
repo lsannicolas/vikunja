@@ -50,4 +50,17 @@ describe('DatepickerWithRange predefined ranges', () => {
         expect((wrapper.vm as any).from).toBe('')
         expect((wrapper.vm as any).to).toBe('')
     })
+
+    it('writes a stored moment as a date and time, without changing the range', async () => {
+        const from = new Date(2026, 11, 24, 5, 50, 20)
+        const to = new Date(2026, 11, 31, 5, 50, 20)
+        const wrapper = mount(DatepickerWithRange, {
+            props: {modelValue: {dateFrom: from.toISOString(), dateTo: to}},
+            global: {plugins: [i18n], stubs: ['RouterLink', 'Modal', 'XButton', 'BaseButton', 'Popup']},
+        })
+        await wrapper.vm.$nextTick()
+        expect((wrapper.vm as any).from).toBe('2026-12-24 05:50')
+        expect((wrapper.vm as any).to).toBe('2026-12-31 05:50')
+        expect(wrapper.emitted('update:modelValue')).toBeUndefined()
+    })
 })

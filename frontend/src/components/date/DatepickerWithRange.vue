@@ -77,11 +77,22 @@ const {t} = useI18n({useScope: 'global'})
 const from = ref('')
 const to = ref('')
 
+// A moment ("2026-12-24T05:50:20.000Z") is written the way a picked day is. Datemath and typed text stay as they are.
+function toFieldText(value?: Date | string | null): string {
+	if (!value) {
+		return ''
+	}
+	if (typeof value === 'string' && !/^\d{4}-\d{2}-\d{2}T/.test(value)) {
+		return value
+	}
+	return formatDate(value, 'YYYY-MM-DD HH:mm')
+}
+
 watch(
 	() => props.modelValue,
 	newValue => {
-		from.value = typeof newValue.dateFrom === 'string' ? newValue.dateFrom : (newValue.dateFrom?.toISOString() ?? '')
-		to.value = typeof newValue.dateTo === 'string' ? newValue.dateTo : (newValue.dateTo?.toISOString() ?? '')
+		from.value = toFieldText(newValue.dateFrom)
+		to.value = toFieldText(newValue.dateTo)
 	},
 	{immediate: true},
 )

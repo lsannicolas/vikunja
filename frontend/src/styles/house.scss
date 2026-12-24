@@ -3,7 +3,9 @@
 // --border, --danger and --info would otherwise replace the kit's, and this file after it. This file maps Vikunja's own
 // tokens onto it and restyles the few surfaces whose colours are not tokens. Everything the fork changes about how
 // Vikunja looks lives here, so an upstream rebase only has to carry this file and its one import, plus two lines in
-// GanttRowBars.vue and Attachments.vue that read --primary-invert where upstream writes white.
+// GanttRowBars.vue and Attachments.vue that read --primary-invert where upstream writes white. The phone layout at the
+// end of this file also needs small markup changes: useIsMobile.ts, SideNavShell.vue, ListLabels.vue, FilterNew.vue,
+// ProjectTable.vue (title-cell) and the names in GanttRowBars.vue.
 
 // Every colour is base.css's: <html data-app="slate"> picks Slate's identity there, and useColorScheme.ts sets
 // data-ui-scheme beside Vikunja's own html.dark / html.light. Vikunja builds its tints from the accent's hsl parts,
@@ -545,5 +547,328 @@ html:root {
 	.offline-message,
 	.offline-message .title {
 		color: var(--fg);
+	}
+}
+
+// Phones. Measured in Safari on an iPhone Duo, where Slate gets 382x678 folded, 594x466 folded on its side, 669x869 open
+// and 867x669 or 867x587 open on its side. The last two are wider than Vikunja's phone layout (up to 769px), so
+// $touch-wide gives them the parts of it they need. Check each of the five after a change here.
+$phone: 'screen and (max-width: 769px)';
+$touch-wide: 'screen and (min-width: 770px) and (max-width: 1099px) and (pointer: coarse)';
+$short: 'screen and (max-height: 500px) and (max-width: 769px)';
+
+@mixin drawer {
+	// The side menu slides in under the top bar, so the button that opened it stays there to close it.
+	.menu-container {
+		inset-block-start: $navbar-height;
+		inline-size: min(70vw, 300px);
+		z-index: 20;
+		background: var(--glass-dense);
+		backdrop-filter: var(--glass-filter);
+		box-shadow: var(--glass-shadow);
+		border-radius: 0 var(--r-xl) var(--r-xl) 0;
+
+		.logo {
+			display: none;
+		}
+	}
+
+	.menu-hide-button {
+		display: none;
+	}
+
+	.navbar.menu-active {
+		z-index: 30;
+	}
+
+	.app-content.is-menu-enabled {
+		margin-inline-start: 0;
+	}
+
+	.mobile-overlay {
+		display: block;
+		opacity: 1;
+		background: var(--veil);
+	}
+
+	.trashed-task,
+	.trashed-project {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) auto;
+		align-items: center;
+		column-gap: var(--sp-2);
+
+		> * {
+			grid-column: 1;
+			justify-self: start;
+		}
+
+		> .trash-row-actions {
+			grid-column: 2;
+			grid-row: 1 / span 3;
+		}
+	}
+
+	.trashed-task-meta,
+	.trashed-project__meta {
+		margin: 0;
+		padding: 0;
+		white-space: normal;
+	}
+
+	.trash-action {
+		inline-size: 44px;
+		block-size: 44px;
+	}
+
+	// The table keeps its columns readable and slides sideways inside its own card.
+	.project-table .table {
+		td {
+			white-space: nowrap;
+		}
+
+		.title-cell {
+			white-space: normal;
+			min-inline-size: 14rem;
+		}
+	}
+}
+
+html:root {
+	@media #{$phone} {
+		@include drawer;
+
+		// Pop-ups fill the screen here: the form starts under its title and the buttons stay at the foot.
+		.modal-content .card {
+			justify-content: flex-start;
+
+			.card-footer {
+				margin-block-start: auto;
+			}
+		}
+
+		.modal-content.is-wide {
+			inline-size: 100%;
+		}
+
+		// Task rows: the words get the whole width and all their lines. The project's name and the progress go below.
+		.single-task {
+			.tasktext {
+				display: block;
+				flex: 1 1 0;
+				min-inline-size: 0;
+			}
+
+			> .color-bubble {
+				display: none;
+			}
+
+			> .task-project {
+				order: 1;
+				flex: none;
+				inline-size: 100%;
+				padding-inline-start: 26px;
+				overflow: hidden;
+				text-overflow: ellipsis;
+			}
+
+			> .progress-bar {
+				order: 2;
+			}
+		}
+
+		// Vikunja writes people's names here, so their pictures must not overlap as they do where only pictures show.
+		.assignees-list {
+			flex-wrap: wrap;
+			row-gap: 2px;
+
+			.assignee:not(:first-child) {
+				margin-inline-start: var(--sp-2);
+			}
+
+			&.is-inline .assignee {
+				display: inline-block;
+				vertical-align: middle;
+			}
+
+			&.is-inline .user {
+				display: inline-flex;
+			}
+
+			.avatar-wrapper {
+				margin-inline-end: 0;
+				transform: none;
+			}
+
+			// A picture that may shrink counts for nothing in a table column's width, and the names then run into the
+			// next column.
+			.avatar {
+				max-inline-size: none;
+			}
+		}
+
+		.project-gantt .card-content:has(> div > .gantt-options) {
+			padding: var(--sp-3);
+		}
+
+		.gantt-options {
+			flex-flow: row wrap;
+			gap: var(--sp-2) var(--sp-3);
+			margin: 0;
+
+			.field {
+				flex: 1 1 11rem;
+				inline-size: auto;
+				margin: 0;
+			}
+
+			.field:has(.button) {
+				flex: none;
+			}
+
+			.label {
+				position: absolute;
+				inline-size: 1px;
+				block-size: 1px;
+				overflow: hidden;
+				clip-path: inset(50%);
+				white-space: nowrap;
+			}
+		}
+	}
+
+	@media screen and (max-width: 480px) {
+		// People and teams, in sharing and in a team: the name, then what can be done, on one line. The button or the list
+		// to choose from already says what each may do, so the words for it stay only where there is neither.
+		tr:has(> .type) {
+			display: flex;
+			align-items: center;
+
+			> td {
+				border: 0;
+
+				&:first-child {
+					flex: 1;
+					min-inline-size: 0;
+					overflow-wrap: anywhere;
+				}
+
+				&:empty {
+					display: none;
+				}
+			}
+
+			> .actions {
+				display: flex;
+				align-items: center;
+				white-space: nowrap;
+			}
+
+			&:has(.actions :is(select, .button)) > .type {
+				display: none;
+			}
+		}
+
+		.task-relations .has-addons .button {
+			white-space: nowrap;
+		}
+	}
+
+	@media #{$short} {
+		.app-content:has(.switch-view-container) {
+			padding-block-start: var(--sp-2);
+		}
+
+		.switch-view-container {
+			margin-block-end: var(--sp-2);
+		}
+
+		.kanban {
+			block-size: calc(100dvh - #{$navbar-height} - #{$switch-view-height} - 2 * var(--sp-2));
+
+			.bucket {
+				max-block-size: calc(100% - var(--sp-2));
+			}
+
+			.bucket-header {
+				block-size: 44px;
+				padding-block: 0;
+			}
+
+			.bucket-footer {
+				padding-block: 4px;
+			}
+		}
+	}
+
+	@media #{$touch-wide} {
+		@include drawer;
+
+		// No keyboard to look shortcuts up for, and both round buttons lie over the task's own buttons.
+		.keyboard-shortcuts-button,
+		.scroll-to-comments-button {
+			display: none;
+		}
+
+		// Two details side by side. More leave no room for a name or a date.
+		.task-view .columns.details:not(.labels-list) > .column {
+			flex: none;
+			inline-size: 50%;
+		}
+
+		// The pop-up's own X, in its title row, instead of one in the corner of the screen over the top bar.
+		.modal-container:has(.modal-content .card-header-icon.close, .modal-content > .modal-header) > .close {
+			display: none;
+		}
+
+		.modal-content .card .card-header-icon.close {
+			display: flex;
+		}
+
+		// Quick search has no title row, so its X lies in the row being typed in.
+		.modal-dialog.top .modal-container > .close {
+			inset-block-start: calc(3rem + 6px);
+			inset-inline-end: calc(50% - 320px + 6px);
+			background: transparent;
+			box-shadow: none;
+			backdrop-filter: none;
+		}
+
+		.bottom-sheet__panel {
+			max-inline-size: 640px;
+			margin-inline: auto;
+		}
+	}
+
+	// A month, a time and the buttons are taller than a phone on its side: Confirm stays in view while the rest scrolls.
+	.bottom-sheet .datepicker-popup {
+		overflow: visible;
+	}
+
+	.bottom-sheet .datepicker-popup__footer {
+		position: sticky;
+		inset-block-end: 0;
+		z-index: 1;
+		flex-direction: row;
+		align-items: center;
+		padding-block: var(--sp-2);
+		background: var(--card);
+	}
+
+	// The field's own border shows that it is being typed in. A second ring inside it reads as a box in a box.
+	.filter-input .ProseMirror:focus-visible {
+		box-shadow: none;
+	}
+
+	// Beside the name, not against it.
+	@media screen and (min-width: 770px) {
+		.single-task .progress-bar {
+			margin-inline-start: .5rem;
+		}
+	}
+
+	// The card is frosted, which lifts it over whatever stands before it: the X has to stand above.
+	.modal-dialog .modal-container > .close {
+		z-index: 1;
 	}
 }

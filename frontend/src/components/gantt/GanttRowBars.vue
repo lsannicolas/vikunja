@@ -33,7 +33,7 @@
 					/>
 					<stop
 						v-if="bar.meta?.dateType === 'endOnly'"
-						offset="40%"
+						:offset="END_ONLY_FADE"
 						:stop-color="getBarFill(bar)"
 						stop-opacity="1"
 					/>
@@ -162,7 +162,7 @@
 			<text
 				:x="getBarTextX(bar)"
 				:y="24"
-				:text-anchor="bar.meta?.dateType === 'endOnly' ? 'end' : 'start'"
+				text-anchor="start"
 				class="gantt-bar-text"
 				:fill="getBarTextColor(bar)"
 				:text-decoration="bar.meta?.isDone ? 'line-through' : 'none'"
@@ -331,9 +331,13 @@ const getBarWidth = computed(() => (bar: GanttBarModel) => {
 	return computeBarWidth(bar)
 })
 
+// A bar with only an end fades in over this share of its width. Its name starts where the bar is solid, so a long name
+// loses its end, like on every other bar, and not its first letters.
+const END_ONLY_FADE = 0.15
+
 const getBarTextX = computed(() => (bar: GanttBarModel) => {
 	if (bar.meta?.dateType === 'endOnly') {
-		return getBarX.value(bar) + getBarWidth.value(bar) - 8
+		return Math.max(getBarX.value(bar) + getBarWidth.value(bar) * END_ONLY_FADE, 8)
 	}
 	// When the bar starts before the visible range, clamp text to the left edge
 	// so the title remains visible within the visible portion of the bar.

@@ -6,6 +6,8 @@
 		<Card
 			class="has-no-shadow"
 			:title="$t('filters.create.title')"
+			:show-close="true"
+			@close="goBack()"
 		>
 			<p>
 				{{ $t('filters.create.description') }}
