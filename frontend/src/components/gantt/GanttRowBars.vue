@@ -269,7 +269,7 @@ function measureLabel(text: string): number {
 // Tooltip only for bars too narrow to show their full label
 function getBarTooltip(bar: GanttBarModel): string | undefined {
 	const label = bar.meta?.label || bar.id
-	if (measureLabel(label) + LABEL_PADDING * 2 <= getBarWidth.value(bar)) {
+	if (getBarTextX.value(bar) + measureLabel(label) + LABEL_PADDING <= getBarX.value(bar) + getBarWidth.value(bar)) {
 		return undefined
 	}
 	return label
@@ -502,6 +502,8 @@ function startResize(bar: GanttBarModel, edge: 'start' | 'end', event: PointerEv
 
 .gantt-bar-text {
 	font-size: .85rem;
+	// The chart runs from left to right in every language, and "start" has to mean the bar's left end.
+	direction: ltr;
 	pointer-events: none;
 	user-select: none;
 }

@@ -42,7 +42,7 @@ test.describe('Phone layout', () => {
 		// On a touch screen the drag handle lies over the card and passes a tap on.
 		await page.locator('.kanban .task-item').filter({hasText: task.title}).click()
 		const dialog = page.locator('dialog[open]')
-		await expect(dialog.getByRole('heading', {name: task.title})).toBeVisible()
+		await expect(dialog.locator('h1.title.input')).toHaveText(task.title)
 
 		// A real click: it fails when something lies over the button.
 		await dialog.getByRole('button', {name: 'Close dialog'}).click()
@@ -64,6 +64,35 @@ test.describe('Phone layout', () => {
 		await expect(page.locator('.labels-list')).toContainText('Renamed on the phone')
 		await expect(page.locator('.labels-list')).not.toContainText(label.title)
 	})
+
+	test('saving one label slowly does not close the pop-up of the next', async ({authenticatedPage: page, currentUser}) => {
+		await LabelFactory.create(2, {title: 'Label {increment}', created_by_id: currentUser.id})
+		await page.goto('/labels')
+		const edit = page.getByRole('button', {name: 'Edit Label'})
+		const dialog = page.locator('dialog[open]').filter({hasText: 'Edit Label'})
+
+		let answer = () => {}
+		const held = new Promise<void>(resolve => answer = resolve)
+		await page.route(/\/api\/v\d\/labels\/\d+$/, async route => {
+			await held
+			await route.continue()
+		})
+
+		await edit.first().click()
+		await dialog.getByLabel('Title').fill('First, renamed')
+		await dialog.getByRole('button', {name: 'Save'}).click()
+		await dialog.getByRole('button', {name: 'Close', exact: true}).click()
+		await expect(dialog).toBeHidden()
+		await edit.last().click()
+		await dialog.getByLabel('Title').fill('Second, still typing')
+
+		answer()
+		// The list shows the new name at once. The message comes when the save is through.
+		await expect(page.locator('.global-notification')).toContainText('The label was successfully updated.')
+		// A pop-up that was closed fades out first, so look once that would be over.
+		await page.waitForTimeout(600)
+		await expect(dialog.getByLabel('Title')).toHaveValue('Second, still typing')
+	})
 })
 
 test.describe('Phone layout, folded', () => {
@@ -77,6 +106,17 @@ test.describe('Phone layout, folded', () => {
 		await section.selectOption({label: 'API Tokens'})
 		await expect(page).toHaveURL(/api-tokens$/)
 		await expect(page.locator('.view').getByText('API Tokens').first()).toBeInViewport()
+	})
+
+	test('a pop-up stays on screen in a right-to-left language', async ({authenticatedPage: page, currentUser}) => {
+		await LabelFactory.create(1, {created_by_id: currentUser.id})
+		await page.goto('/labels')
+		await page.evaluate(() => document.documentElement.dir = 'rtl')
+		await page.getByRole('button', {name: 'Edit Label'}).click()
+
+		const box = await page.locator('dialog[open] .modal-content').boundingBox()
+		expect(box?.x).toBe(0)
+		expect(box?.y).toBeGreaterThanOrEqual(0)
 	})
 
 	test('a new saved filter can be closed without making one', async ({authenticatedPage: page}) => {

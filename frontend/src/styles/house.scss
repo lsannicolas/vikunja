@@ -5,7 +5,7 @@
 // Vikunja looks lives here, so an upstream rebase only has to carry this file and its one import, plus two lines in
 // GanttRowBars.vue and Attachments.vue that read --primary-invert where upstream writes white. The phone layout at the
 // end of this file also needs small markup changes: useIsMobile.ts, SideNavShell.vue, ListLabels.vue, FilterNew.vue,
-// ProjectTable.vue (title-cell) and the names in GanttRowBars.vue.
+// ProjectTable.vue (title-cell), Modal.vue (right to left) and the names in GanttRowBars.vue.
 
 // Every colour is base.css's: <html data-app="slate"> picks Slate's identity there, and useColorScheme.ts sets
 // data-ui-scheme beside Vikunja's own html.dark / html.light. Vikunja builds its tints from the accent's hsl parts,

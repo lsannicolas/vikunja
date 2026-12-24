@@ -16,7 +16,7 @@
 				<label class="label">
 					{{ $t('input.datepickerRange.from') }}
 					<input
-						v-model="from"
+						v-model="fromText"
 						class="input"
 						type="text"
 					>
@@ -24,7 +24,7 @@
 				<label class="label">
 					{{ $t('input.datepickerRange.to') }}
 					<input
-						v-model="to"
+						v-model="toText"
 						class="input"
 						type="text"
 					>
@@ -77,22 +77,11 @@ const {t} = useI18n({useScope: 'global'})
 const from = ref('')
 const to = ref('')
 
-// A moment ("2026-12-24T05:50:20.000Z") is written the way a picked day is. Datemath and typed text stay as they are.
-function toFieldText(value?: Date | string | null): string {
-	if (!value) {
-		return ''
-	}
-	if (typeof value === 'string' && !/^\d{4}-\d{2}-\d{2}T/.test(value)) {
-		return value
-	}
-	return formatDate(value, 'YYYY-MM-DD HH:mm')
-}
-
 watch(
 	() => props.modelValue,
 	newValue => {
-		from.value = toFieldText(newValue.dateFrom)
-		to.value = toFieldText(newValue.dateTo)
+		from.value = typeof newValue.dateFrom === 'string' ? newValue.dateFrom : (newValue.dateFrom?.toISOString() ?? '')
+		to.value = typeof newValue.dateTo === 'string' ? newValue.dateTo : (newValue.dateTo?.toISOString() ?? '')
 	},
 	{immediate: true},
 )
@@ -107,6 +96,23 @@ function emitChanged() {
 
 watch(() => from.value, emitChanged)
 watch(() => to.value, emitChanged)
+
+// A stored moment ("2026-12-24T05:50:20.000Z") is shown the way a picked day is written. The value itself keeps its
+// seconds and time zone until someone edits that field. Datemath and typed text are shown as they are.
+function toFieldText(value: string): string {
+	return /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/.test(value)
+		? formatDate(value, 'YYYY-MM-DD HH:mm') || value
+		: value
+}
+
+const fromText = computed({
+	get: () => toFieldText(from.value),
+	set: (value: string) => from.value = value,
+})
+const toText = computed({
+	get: () => toFieldText(to.value),
+	set: (value: string) => to.value = value,
+})
 
 function asDate(value: string): Date | null {
 	const parsed = parseDateOrString(value, null)
@@ -182,8 +188,8 @@ const buttonText = computed<string>(() => {
 	}
 
 	return t('input.datepickerRange.fromto', {
-		from: from.value,
-		to: to.value,
+		from: fromText.value,
+		to: toText.value,
 	})
 })
 </script>

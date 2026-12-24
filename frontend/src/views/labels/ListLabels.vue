@@ -174,8 +174,12 @@ function deleteLabel(label?: Label) {
 }
 
 async function editLabelSubmit() {
-	await updateLabelMutation.mutateAsync(labelEditLabel.value)
-	isLabelEdit.value = false
+	const sent = labelEditLabel.value
+	await updateLabelMutation.mutateAsync(sent)
+	// Saving can take a while: the pop-up may show another label by then.
+	if (labelEditLabel.value === sent) {
+		isLabelEdit.value = false
+	}
 }
 
 function editLabel(label: Label) {
