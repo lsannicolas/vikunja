@@ -17,6 +17,7 @@
 package routes
 
 import (
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -44,7 +45,7 @@ func TestRememberCreatesForgets(t *testing.T) {
 			made  int
 		}{{0, 1}, {14 * time.Minute, 1}, {2 * time.Minute, 2}} {
 			time.Sleep(sent.after)
-			req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader("{}"))
+			req := httptest.NewRequest(http.MethodPost, "/api/v2/labels", strings.NewReader("{}"))
 			req.Header.Set(createIDHeader, "a")
 			rec := httptest.NewRecorder()
 			c := echo.New().NewContext(req, rec)
@@ -56,4 +57,43 @@ func TestRememberCreatesForgets(t *testing.T) {
 			assert.Equal(t, sent.made, made)
 		}
 	})
+}
+
+func TestRememberCreatesKeepsNoSecretAndNothingLarge(t *testing.T) {
+	small, large := "{}", strings.Repeat("a", createBytesKept+1)
+	for _, sent := range []struct {
+		path, body, answer string
+		made               int
+	}{
+		{"/api/v2/projects/1/tasks", small, "made", 1},
+		{"/api/v2/projects/1/views/2/buckets", small, "made", 1},
+		{"/api/v2/tasks/1/comments", small, large, 2},
+		{"/api/v2/tasks/1/comments", large, "made", 2},
+		{"/api/v2/tokens", small, "secret", 2},
+		{"/api/v2/admin/invite-links", small, "secret", 2},
+		{"/api/v2/projects/1/shares", small, "secret", 2},
+		{"/api/v2/user/settings/token/caldav", small, "secret", 2},
+	} {
+		made := 0
+		create := rememberCreates()(func(c *echo.Context) error {
+			made++
+			body, err := io.ReadAll(c.Request().Body)
+			require.NoError(t, err)
+			assert.Len(t, body, len(sent.body))
+			return c.String(http.StatusCreated, sent.answer)
+		})
+		for _, length := range []int64{int64(len(sent.body)), -1} {
+			req := httptest.NewRequest(http.MethodPost, sent.path, strings.NewReader(sent.body))
+			req.ContentLength = length
+			req.Header.Set(createIDHeader, "a")
+			rec := httptest.NewRecorder()
+			c := echo.New().NewContext(req, rec)
+			c.Set("api_token", &models.APIToken{})
+			c.Set("api_user", &user.User{ID: 1})
+
+			require.NoError(t, create(c))
+			assert.Equal(t, sent.answer, rec.Body.String())
+		}
+		assert.Equal(t, sent.made, made, sent.path)
+	}
 }

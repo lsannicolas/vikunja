@@ -22,7 +22,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"strings"
+	"regexp"
 	"sync"
 	"time"
 
@@ -35,7 +35,16 @@ import (
 // answer came (frontend/src/client/createIds.ts).
 const createIDHeader = "Idempotency-Key"
 
-const createAnswersKept = 15 * time.Minute
+const (
+	createAnswersKept = 15 * time.Minute
+	// What a page makes with one tap is a few kilobytes. Past these limits a create is made as if it had no id.
+	createBytesKept   = 64 << 10
+	createAnswersMost = 1000
+)
+
+// The creates a person repeats after a lost answer. No other answer is kept: some hold a secret that is shown once, such as
+// a new token or an invite link.
+var rememberedCreates = regexp.MustCompile(`/(labels|projects|tasks|comments|buckets|filters|teams|views|duplicate|relations|time-entries)/?$`)
 
 type createAnswer struct {
 	done     chan struct{} // closed once the request that makes the thing has ended
@@ -83,7 +92,9 @@ func rememberCreates() echo.MiddlewareFunc {
 		}
 		if answer, known = answers[key]; !known {
 			answer = &createAnswer{done: make(chan struct{})}
-			answers[key] = answer
+			if len(answers) < createAnswersMost {
+				answers[key] = answer
+			}
 		}
 		return answer, known
 	}
@@ -92,8 +103,8 @@ func rememberCreates() echo.MiddlewareFunc {
 		return func(c *echo.Context) error {
 			req := c.Request()
 			id := req.Header.Get(createIDHeader)
-			// An answer with a new token in it is a secret, so it is not kept.
-			if req.Method != http.MethodPost || id == "" || !auth.HasAuthInContext(c) || strings.Contains(req.URL.Path, "/token") {
+			if req.Method != http.MethodPost || id == "" || !auth.HasAuthInContext(c) ||
+				req.ContentLength > createBytesKept || !rememberedCreates.MatchString(req.URL.Path) {
 				return next(c)
 			}
 			person, err := auth.GetAuthFromClaims(c)
@@ -105,6 +116,9 @@ func rememberCreates() echo.MiddlewareFunc {
 				return err
 			}
 			req.Body = io.NopCloser(bytes.NewReader(body))
+			if len(body) > createBytesKept { // its length was not said up front
+				return next(c)
+			}
 			// The type tells a person from a link share with the same number.
 			key := sha256.Sum256(fmt.Appendf(nil, "%T %d %q %q %q", person, person.GetID(), id, req.URL.RequestURI(), body))
 
@@ -132,7 +146,7 @@ func rememberCreates() echo.MiddlewareFunc {
 			defer func() {
 				mu.Lock()
 				defer mu.Unlock()
-				if answer.header == nil {
+				if answers[key] == answer && (answer.header == nil || answer.body.Len() > createBytesKept) {
 					delete(answers, key)
 				}
 				answer.finished = time.Now()
