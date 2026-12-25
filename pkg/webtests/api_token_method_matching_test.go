@@ -18,6 +18,7 @@ package webtests
 
 import (
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -27,6 +28,23 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+// Fork: agent sessions and waiters share the permissions of the leases group (docs/leases.md, docs/sessions.md). These are
+// the routes each one opens beside its stored route. Written out here and not read from the code, so a new route on one
+// of these permissions fails until someone adds it on purpose.
+var sharedLeaseRoutes = map[string][]string{
+	"read_all": {
+		"GET /api/v1/leases/waiters",
+		"GET /api/v1/sessions",
+		"GET /api/v1/sessions/:id",
+		"GET /api/v1/sessions/:id/handoffs",
+	},
+	"create":         {"POST /api/v1/sessions"},
+	"renew":          {"PATCH /api/v1/leases/:id", "POST /api/v1/leases/:id/renew", "PATCH /api/v1/sessions/:id"},
+	"progress":       {"POST /api/v1/sessions/:id/handoffs", "PATCH /api/v1/sessions/:id/handoffs/:handoffId"},
+	"delete":         {"DELETE /api/v1/sessions/:id"},
+	"waiters_delete": {"POST /api/v1/leases/waiters/:id/notified", "DELETE /api/v1/leases/waiters/:id"},
+}
 
 // TestAPITokenMethodMatching is the standing guard for GHSA-v479-vf79-mg83:
 // for every advertised permission it builds a single-permission token and
@@ -73,7 +91,7 @@ func TestAPITokenMethodMatching(t *testing.T) {
 			(path == "/api/v1/work" || path == "/api/v1/work/:ref") {
 			return true
 		}
-		return false
+		return group == "leases" && slices.Contains(sharedLeaseRoutes[perm], method+" "+path)
 	}
 
 	for group, perms := range advertised {

@@ -1,0 +1,61 @@
+# The checks of this fork (Slate), on every pull request and on main. They need no secrets.
+# The repository is public, so they run on GitHub's own machines, which cost nothing there. Never move them to the home
+# server's runner: a stranger's pull request would run its code on that server.
+name: Slate checks
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  # A newer push replaces the run of an older one, except on main.
+  group: slate-checks-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  api:
+    if: github.repository != 'go-vikunja/vikunja'
+    name: Go ${{ matrix.test }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        # Slate runs on SQLite. caldav and e2e-api are short and share one machine.
+        test: ['test:feature', 'test:web', 'build test:caldav test:e2e-api']
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: 1.27.x # as in the Dockerfile
+      - name: Install mage
+        run: go install github.com/magefile/mage@v1.17.2
+      - name: ${{ matrix.test }}
+        env:
+          RELEASE_VERSION: slate
+          TARGETS: ${{ matrix.test }}
+        run: |
+          mkdir -p frontend/dist
+          touch frontend/dist/index.html
+          for target in $TARGETS; do mage "$target"; done
+
+  frontend:
+    if: github.repository != 'go-vikunja/vikunja'
+    name: Frontend ${{ matrix.check }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        check: ['typecheck', 'test:unit --run', 'build']
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup-frontend
+      - name: pnpm ${{ matrix.check }}
+        working-directory: frontend
+        run: pnpm ${{ matrix.check }}

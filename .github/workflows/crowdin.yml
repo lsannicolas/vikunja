@@ -1,3 +1,4 @@
+# Upstream only: skipped in this fork, whose own checks are in fork-checks.yml.
 name: Crowdin Sync
 
 on:
@@ -7,6 +8,7 @@ on:
 
 jobs:
   synchronize-with-crowdin:
+    if: github.repository == 'go-vikunja/vikunja'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout

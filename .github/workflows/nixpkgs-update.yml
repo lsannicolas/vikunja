@@ -1,3 +1,4 @@
+# Upstream only: skipped in this fork, whose own checks are in fork-checks.yml.
 name: Update nixpkgs
 
 on:
@@ -8,9 +9,11 @@ on:
 jobs:
   update-nixpkgs:
     if: >-
-      github.event_name == 'workflow_dispatch' ||
-      (github.event.release.prerelease == false &&
-       startsWith(github.event.release.tag_name, 'v'))
+      github.repository == 'go-vikunja/vikunja' && (
+        github.event_name == 'workflow_dispatch' ||
+        (github.event.release.prerelease == false &&
+         startsWith(github.event.release.tag_name, 'v'))
+      )
     runs-on: ubuntu-latest
     steps:
       - name: Install Nix

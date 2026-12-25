@@ -2,6 +2,14 @@
 
 Vikunja: self-hosted to-do app. Go API in `pkg/`, Vue 3 + TypeScript frontend in `frontend/` (pnpm). `veans/` is a separate Go module with its own `AGENTS.md`.
 
+## This fork
+
+`lsannicolas/vikunja` is Slate, the owner's fork, live at one pinned commit named in `home-microservices/services/slate`. A merge here goes live only when that pin moves in a second pull request. Pull requests go to this fork's `main`, never to go-vikunja/vikunja.
+
+- The fork's own API is `leases`, `sessions` and `work`: [leases](docs/leases.md), [sessions](docs/sessions.md), [work items](docs/work.md). Agents call these on `/api/v1` and `/api/v2` alike, so a change lands in both: the one exception to the frozen v1 below. The permission each route needs is in `agentTokenPermissions` (`pkg/models/api_routes.go`).
+- Slate runs on SQLite, and the owner may go back a version on the same database: a migration only adds, and a new column may be empty.
+- `.github/workflows/fork-checks.yml` holds the fork's checks. The other workflows are upstream's. Those marked "Upstream only" are skipped here and stay for merges from upstream.
+
 ## Commands
 
 Go tasks run through `mage` (`mage -l`). Plain `go test` does not work — use `mage test:web`, `mage test:feature`, or `mage test:filter <go-test-filter>`. Save test output to a file (`2>&1 | tee /tmp/out.log`) and read the file; never re-run a test just to grep it differently.
