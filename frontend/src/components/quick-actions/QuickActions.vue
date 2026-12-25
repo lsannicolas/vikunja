@@ -640,15 +640,21 @@ async function doAction(type: ACTION_TYPE, item: QuickActionItem) {
 let openTaskAfterCreate = false
 
 function onEnter(event: KeyboardEvent) {
+	if (cmdRunning) {
+		return
+	}
 	openTaskAfterCreate = event.ctrlKey || event.metaKey
-	doCmd()
+	// Returned, so that Vue hears of a failure and shows it.
+	return doCmd()
 }
+
+let cmdRunning = false
 
 async function doCmd() {
 	if (selectedCmd.value === null && results.value.length === 1 && results.value[0].items.length === 1) {
 		const result = results.value[0]
-		doAction(result.type, result.items[0])
 		openTaskAfterCreate = false
+		await doAction(result.type, result.items[0])
 		return
 	}
 
@@ -657,10 +663,13 @@ async function doCmd() {
 		return
 	}
 
-	if (!isQuickAddMode) {
-		closeQuickActions()
+	// The box stays open with its text until the save worked.
+	cmdRunning = true
+	try {
+		await selectedCmd.value.action()
+	} finally {
+		cmdRunning = false
 	}
-	await selectedCmd.value.action()
 }
 
 async function newTask() {
@@ -690,6 +699,7 @@ async function newTask() {
 		return
 	}
 
+	closeQuickActions()
 	await router.push({name: 'task.detail', params: {id: task.id}})
 }
 
@@ -699,6 +709,7 @@ async function newProject() {
 		title: query.value,
 		parent_project_id: Math.max(parentProjectId, 0),
 	}))
+	closeQuickActions()
 	await router.push({name: 'project.index', params: {projectId: created.id}})
 }
 
@@ -709,6 +720,7 @@ async function newTeam() {
 	} catch {
 		return
 	}
+	closeQuickActions()
 	await router.push({
 		name: 'teams.edit',
 		params: {id: team.id},

@@ -152,4 +152,15 @@ describe('useQuickAddTask', () => {
 		expect(sdk.labelsCreate).not.toHaveBeenCalled()
 		expect(error).toHaveBeenCalledTimes(1)
 	})
+
+	it('returns the created task when its label could not be added, so nobody creates it twice', async () => {
+		sdk.labelsList.mockResolvedValue({data: {items: [{id: 9, title: 'Urgent'}], total_pages: 1}})
+		sdk.tasksCreate.mockResolvedValue({data: {id: 7, title: 'Buy milk', project_id: 1}})
+		sdk.taskLabelsCreate.mockRejectedValue({status: 500})
+
+		const task = await quickAdd().createNewTask({title: 'Buy milk *Urgent', project_id: 1})
+
+		expect(task).toMatchObject({id: 7, title: 'Buy milk'})
+		expect(error).toHaveBeenCalledTimes(1)
+	})
 })

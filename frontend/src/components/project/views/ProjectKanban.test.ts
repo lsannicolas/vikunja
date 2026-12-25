@@ -84,6 +84,7 @@ vi.mock('vue-i18n', async importOriginal => ({
 	useI18n: () => ({t: (key: string) => key}),
 }))
 
+import {error} from '@/message'
 import ProjectKanban from './ProjectKanban.vue'
 import {projectKeys} from '@/client/queries/projects'
 
@@ -103,6 +104,7 @@ async function mountKanban(stubs: Record<string, unknown> = {}, projectId = 1) {
 			plugins: [createPinia(), [VueQueryPlugin, {queryClient}]],
 			mocks: {$t: (key: string) => key},
 			directives: {focus: () => {}, tooltip: () => {}, cy: () => {}},
+			config: {errorHandler: cause => error(cause)},
 			stubs: {
 				ProjectWrapper: {template: '<div><slot name="default"/></div>'},
 				...stubs,
@@ -287,6 +289,23 @@ describe('ProjectKanban', () => {
 		await flushPromises()
 
 		expect(wrapper.find('.bucket-footer input').exists()).toBe(false)
+	})
+
+	it('keeps the typed column name when the rename fails', async () => {
+		updateBucket.mockRejectedValueOnce(new Error('Failed to fetch'))
+		const wrapper = await mountKanban({BucketDraggable: DRAGGABLE_STUB, draggable: DRAGGABLE_STUB})
+		const title = wrapper.findAll('h2')[1]
+		title.element.textContent = 'Waiting'
+
+		await title.trigger('blur')
+		await flushPromises()
+		expect(title.text()).toBe('Waiting')
+
+		updateBucket.mockResolvedValueOnce({data: {id: 2, title: 'Waiting', position: 250}})
+		await title.trigger('blur')
+		await flushPromises()
+		expect(updateBucket).toHaveBeenCalledTimes(2)
+		expect(title.text()).toBe('Waiting')
 	})
 
 	it('does nothing when the dropped bucket is gone', async () => {

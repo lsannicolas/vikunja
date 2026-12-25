@@ -58,6 +58,24 @@ func TestBulkTask_Update(t *testing.T) {
 		db.AssertExists(t, "tasks", map[string]interface{}{"id": 16, "title": "bulkupdated", "done": false}, false)
 	})
 
+	t.Run("a relation leaves every column alone", func(t *testing.T) {
+		db.LoadAndAssertFixtures(t)
+		s := db.NewSession()
+		defer s.Close()
+
+		bt := &BulkTask{
+			TaskIDs: []int64{1},
+			Fields:  []string{"is_favorite"},
+			Values:  &Task{IsFavorite: true, Index: 773, UID: "other"},
+		}
+		require.NoError(t, bt.Update(s, u))
+		require.NoError(t, s.Commit())
+
+		db.AssertExists(t, "tasks", map[string]interface{}{"id": 1, "index": 1}, false)
+		db.AssertMissing(t, "tasks", map[string]interface{}{"id": 1, "uid": "other"})
+		assert.Equal(t, int64(1), bt.Tasks[0].Index)
+	})
+
 	t.Run("unauthorized task prevents update", func(t *testing.T) {
 		db.LoadAndAssertFixtures(t)
 		s := db.NewSession()

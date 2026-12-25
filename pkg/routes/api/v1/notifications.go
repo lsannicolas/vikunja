@@ -35,7 +35,7 @@ import (
 // @Failure 500 {object} models.Message "Internal error"
 // @Router /notifications [post]
 func MarkAllNotificationsAsRead(c *echo.Context) error {
-	s := db.NewSession()
+	s := db.NewWriteSession()
 	defer s.Close()
 
 	a, err := auth.GetAuthFromClaims(c)

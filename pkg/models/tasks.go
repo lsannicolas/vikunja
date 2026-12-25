@@ -1399,6 +1399,36 @@ func (t *Task) updateSingleTask(s *xorm.Session, a web.Auth, fields []string) er
 	return t.updateSingleTaskInViews(s, a, fields, tasks[t.ID], views)
 }
 
+// The fields of a task an update can name. The relations are not task columns and are written separately.
+var (
+	taskUpdateColumns = []string{
+		"title",
+		"description",
+		"done",
+		"due_date",
+		"repeat_after",
+		"priority",
+		"start_date",
+		"end_date",
+		"hex_color",
+		"percent_done",
+		"project_id",
+		"bucket_id",
+		"repeat_mode",
+		"cover_image_attachment_id",
+	}
+	taskUpdateRelations = []string{
+		"assignees",
+		"reminders",
+		"is_favorite",
+	}
+)
+
+// IsTaskUpdateField reports whether BulkTask.Fields may name the field.
+func IsTaskUpdateField(field string) bool {
+	return slices.Contains(taskUpdateColumns, field) || slices.Contains(taskUpdateRelations, field)
+}
+
 //nolint:gocyclo
 func (t *Task) updateSingleTaskInViews(s *xorm.Session, a web.Auth, fields []string, ot Task, lockedViews []*ProjectView) (err error) {
 
@@ -1416,48 +1446,28 @@ func (t *Task) updateSingleTaskInViews(s *xorm.Session, a web.Auth, fields []str
 	ot.Reminders = reminders
 
 	// All columns to update in a separate variable to be able to add to them
-	colsToUpdate := []string{
-		"title",
-		"description",
-		"done",
-		"due_date",
-		"repeat_after",
-		"priority",
-		"start_date",
-		"end_date",
-		"hex_color",
-		"percent_done",
-		"project_id",
-		"bucket_id",
-		"repeat_mode",
-		"cover_image_attachment_id",
-	}
+	colsToUpdate := slices.Clone(taskUpdateColumns)
 
 	// Validate fields if provided
 	fieldSet := map[string]bool{}
 	if len(fields) > 0 {
-		allowed := map[string]bool{}
-		for _, c := range colsToUpdate {
-			allowed[c] = true
-		}
-		// Not task columns; written separately below.
-		relationFields := map[string]bool{
-			"assignees":   true,
-			"reminders":   true,
-			"is_favorite": true,
-		}
 		cols := []string{}
 		for _, f := range fields {
-			if !allowed[f] && !relationFields[f] {
-				return ErrInvalidTaskColumn{Column: f}
-			}
-			if !relationFields[f] {
+			switch {
+			case slices.Contains(taskUpdateColumns, f):
 				cols = append(cols, f)
+			case !slices.Contains(taskUpdateRelations, f):
+				return ErrInvalidTaskColumn{Column: f}
 			}
 			fieldSet[f] = true
 		}
+		if len(cols) == 0 {
+			// Relations only. Without any column xorm would write every one that is not zero.
+			cols = append(cols, "updated")
+		}
 		colsToUpdate = cols
 
+		t.Index = ot.Index
 		if !fieldSet["title"] {
 			t.Title = ot.Title
 		}

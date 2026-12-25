@@ -219,6 +219,7 @@ export function useTaskList(
 	})
 	const loading = query.isFetching
 	const {tasks, totalPages} = query
+	const loadFailed = computed(() => query.data.value === undefined && (query.isError.value || query.isPaused.value))
 
 	watch(query.error, cause => {
 		if (cause && !isRequestContextAbort(cause)) error(cause)
@@ -232,6 +233,7 @@ export function useTaskList(
 	return {
 		tasks,
 		loading,
+		loadFailed,
 		totalPages,
 		currentPage: page,
 		loadTasks,

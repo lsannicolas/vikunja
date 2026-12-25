@@ -17,6 +17,7 @@ const sdk = vi.hoisted(() => ({
 	tasksList: vi.fn(async () => ({data: {items: []}})),
 	labelsList: vi.fn(async () => ({data: {items: [], total_pages: 1}})),
 	projectsList: vi.fn(async () => ({data: {items: [], total_pages: 1}})),
+	projectsCreate: vi.fn(async () => ({data: {id: 2, title: 'Garden'}})),
 	projectsRead: vi.fn(async () => ({data: {id: 1, title: 'Test'}})),
 }))
 
@@ -28,7 +29,10 @@ async function mountQuickActions(project: ProjectResponse | null, prefill: Quick
 	const errors: unknown[] = []
 	const router = createRouter({
 		history: createMemoryHistory(),
-		routes: [{path: '/', name: 'home', component: {template: '<div />'}}],
+		routes: [
+			{path: '/', name: 'home', component: {template: '<div />'}},
+			{path: '/projects/:projectId', name: 'project.index', component: {template: '<div />'}},
+		],
 	})
 	await router.push('/')
 	await router.isReady()
@@ -105,5 +109,26 @@ describe('QuickActions', () => {
 		expect(errors).toEqual([])
 		expect((wrapper.get('input.input').element as HTMLInputElement).value).toBe('"Page"')
 		expect(wrapper.get('.prefill-description').text()).toContain('https://example.com')
+	})
+
+	it('keeps the box and its text when a project could not be created', async () => {
+		sdk.projectsCreate.mockRejectedValueOnce(new Error('Failed to fetch'))
+		const {wrapper, errors} = await mountQuickActions(null)
+		const input = wrapper.get<HTMLInputElement>('input.input')
+		await wrapper.findAll('.result-item-button').find(item => item.text().startsWith('New project'))!.trigger('click')
+		await input.setValue('Garden')
+
+		await input.trigger('keydown', {key: 'Enter'})
+		await flushPromises()
+
+		expect(errors).toEqual([new Error('Failed to fetch')])
+		expect(useBaseStore().quickActionsActive).toBe(true)
+		expect(input.element.value).toBe('Garden')
+
+		await input.trigger('keydown', {key: 'Enter'})
+		await flushPromises()
+
+		expect(sdk.projectsCreate).toHaveBeenCalledTimes(2)
+		expect(useBaseStore().quickActionsActive).toBe(false)
 	})
 })

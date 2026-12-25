@@ -158,9 +158,15 @@ export function useQuickAddTask() {
 		const built = await build(input, context)
 		assertClientRequestContext(context)
 		const created = await create.mutateAsync({...built.task, project_id: built.task.project_id!})
-		const {task, skipped} = await finishTask(created, built, context)
-		reportSkippedLabels(skipped)
-		return task
+		// The task exists by now. Failing here would have the caller offer to create it again.
+		try {
+			const {task, skipped} = await finishTask(created, built, context)
+			reportSkippedLabels(skipped)
+			return task
+		} catch {
+			assertClientRequestContext(context)
+			return created
+		}
 	}
 
 	async function createNewTasksBulk(entries: {title: string, project_id: number}[]) {

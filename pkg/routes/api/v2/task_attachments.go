@@ -167,7 +167,7 @@ func taskAttachmentsUpload(ctx context.Context, in *taskAttachmentUploadInput) (
 		return nil, err
 	}
 
-	s := db.NewSession()
+	s := db.NewWriteSession()
 	defer s.Close()
 
 	formFiles := in.RawBody.Data().Files

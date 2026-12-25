@@ -26,8 +26,14 @@
 package humabridge
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
+	"io"
 	"net/http"
+	"net/http/httptest"
+	"reflect"
+	"slices"
 	"strings"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -57,6 +63,51 @@ func InternalDispatchRoute(ctx context.Context) (route string, ok bool) {
 	return route, ok
 }
 
+// patchReadKey holds what a PATCH read before it applied the patch; patchedFieldsKey what the patch changed in it.
+type (
+	patchReadKey     struct{}
+	patchedFieldsKey struct{}
+)
+
+// PatchedFields returns the top-level fields a client's PATCH changed. ok is false outside the PUT of a PATCH.
+// That PUT carries the whole resource as it was read a moment ago, so a handler that stores all of it puts back
+// whatever another request changed in between.
+func PatchedFields(ctx context.Context) (fields []string, ok bool) {
+	fields, ok = ctx.Value(patchedFieldsKey{}).([]string)
+	return fields, ok
+}
+
+func decodeObject(body []byte) (object map[string]any, err error) {
+	decoder := json.NewDecoder(bytes.NewReader(body))
+	decoder.UseNumber()
+	err = decoder.Decode(&object)
+	return object, err
+}
+
+func changedFields(before, after []byte) ([]string, bool) {
+	was, err := decodeObject(before)
+	if err != nil {
+		return nil, false
+	}
+	is, err := decodeObject(after)
+	if err != nil {
+		return nil, false
+	}
+	fields := []string{}
+	for field, value := range is {
+		if old, had := was[field]; !had || !reflect.DeepEqual(old, value) {
+			fields = append(fields, field)
+		}
+	}
+	for field := range was {
+		if _, kept := is[field]; !kept {
+			fields = append(fields, field)
+		}
+	}
+	slices.Sort(fields)
+	return fields, true
+}
+
 func stashEchoContext(next echo.HandlerFunc) echo.HandlerFunc {
 	return func(c *echo.Context) error {
 		req := c.Request()
@@ -74,6 +125,14 @@ type groupPrefixAdapter struct {
 	groupPrefix string
 }
 
+func (a *groupPrefixAdapter) Handle(op *huma.Operation, handler func(huma.Context)) {
+	if op.Method == http.MethodPatch {
+		patch := handler
+		handler = func(ctx huma.Context) { patch(huma.WithValue(ctx, patchReadKey{}, &bytes.Buffer{})) }
+	}
+	a.Adapter.Handle(op, handler)
+}
+
 func (a *groupPrefixAdapter) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	route := ""
@@ -83,6 +142,18 @@ func (a *groupPrefixAdapter) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// Always write the key: an inherited marker from an outer dispatch would
 	// otherwise describe a route this one isn't on.
 	ctx = context.WithValue(ctx, internalDispatchKey{}, route)
+	patchRead, isPatch := ctx.Value(patchReadKey{}).(*bytes.Buffer)
+	if isPatch && r.Method == http.MethodPut {
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			http.Error(w, http.StatusText(http.StatusBadRequest), http.StatusBadRequest)
+			return
+		}
+		r.Body = io.NopCloser(bytes.NewReader(body))
+		if fields, ok := changedFields(patchRead.Bytes(), body); ok {
+			ctx = context.WithValue(ctx, patchedFieldsKey{}, fields)
+		}
+	}
 	r = r.Clone(ctx)
 	if a.groupPrefix != "" && !strings.HasPrefix(r.URL.Path, a.groupPrefix) {
 		r.URL.Path = a.groupPrefix + r.URL.Path
@@ -91,6 +162,9 @@ func (a *groupPrefixAdapter) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	a.Adapter.ServeHTTP(w, r)
+	if read, ok := w.(*httptest.ResponseRecorder); ok && isPatch && r.Method == http.MethodGet {
+		patchRead.Write(read.Body.Bytes())
+	}
 }
 
 type groupPrefixAPI struct {

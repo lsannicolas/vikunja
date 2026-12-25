@@ -14,6 +14,7 @@ import {
 	getDefaultBucketId,
 	buildDefaultRemindersForQuickAdd,
 	buildQuickAddTask,
+	undoRepeat,
 } from './task'
 import {parseTaskText, PREFIXES, PrefixMode, type ParsedTaskText} from '@/modules/quickAddMagic'
 import type {Bucket, Task} from '@/client/generated'
@@ -229,5 +230,20 @@ describe('task domain helpers', () => {
 				assignees: null,
 			}))[0],
 		).toMatchObject({...task, title: 'new'})
+	})
+})
+
+describe('undoRepeat', () => {
+	const ticked = '<ul><li data-checked="true"><p>a</p></li></ul>'
+	const unticked = '<ul><li data-checked="false"><p>a</p></li></ul>'
+	const before = {id: 1, title: 'old', due_date: '2024-01-01T10:00:00Z', description: ticked}
+	const after = {id: 1, title: 'new', due_date: '2024-01-08T10:00:00Z', description: unticked}
+
+	it('brings back only what completing the task moved', () => {
+		expect(undoRepeat(before, after)).toEqual({due_date: before.due_date, description: ticked})
+	})
+
+	it('leaves a description alone that someone wrote in meanwhile', () => {
+		expect(undoRepeat(before, {...after, description: unticked + '<p>more</p>'})).toEqual({due_date: before.due_date})
 	})
 })

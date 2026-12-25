@@ -145,7 +145,7 @@ func timeEntriesTimerStop(ctx context.Context, _ *struct{}) (*singleBody[models.
 		return nil, err
 	}
 
-	s := db.NewSession()
+	s := db.NewWriteSession()
 	defer s.Close()
 
 	entry, err := models.StopRunningTimer(s, a)

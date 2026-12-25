@@ -148,12 +148,14 @@ export function createCommentMutationOptions() {
 
 export function updateCommentMutationOptions() {
 	return contextMutationOptions({
-		mutationFn: async ({taskId, id, comment}: {
+		mutationFn: async ({taskId, id, comment, signal}: {
 			taskId: number,
 			id: number,
 			comment: string,
+			signal?: AbortSignal,
 		}) =>
 			(await taskCommentsUpdate({
+				signal,
 				path: {
 					task: taskId,
 					commentid: id,

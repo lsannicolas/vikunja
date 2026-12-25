@@ -36,7 +36,7 @@
 					class="add-task-button"
 					:disabled="newTaskTitle === '' || showLoading || undefined"
 					icon="plus"
-					:loading="loading"
+					:loading="adding"
 					:aria-label="$t('project.list.add')"
 					@click="addTask()"
 				>
@@ -98,8 +98,10 @@ const {textarea: newTaskInput} = useAutoHeightTextarea(newTaskTitle)
 const {t} = useI18n({useScope: 'global'})
 const authStore = useAuthStore()
 const configStore = useConfigStore()
-const {createNewTasksBulk, findProjectId, ensureLabelsExist, isLoading: loading} = useQuickAddTask()
-const showLoading = useDelayedLoading(loading)
+const {createNewTasksBulk, findProjectId, ensureLabelsExist} = useQuickAddTask()
+// From the first tap until everything is saved, labels included.
+const adding = ref(false)
+const showLoading = useDelayedLoading(adding)
 const createRelationMutation = useCreateTaskRelationMutation()
 const router = useRouter()
 
@@ -123,27 +125,66 @@ function resetEmptyTitleError() {
 }
 
 async function addTask() {
-	if (newTaskTitle.value === '') {
+	if (adding.value) {
+		return
+	}
+
+	const text = newTaskTitle.value
+	if (text === '') {
 		errorMessage.value = t('project.create.addTitleRequired')
 		return
 	}
 	errorMessage.value = ''
 
-	if (loading.value) {
-		return
+	adding.value = true
+	// Emptied before the first wait, so that the next task can be typed right away.
+	newTaskTitle.value = ''
+	try {
+		await createTasks(text)
+	} catch (e) {
+		putBack(text)
+		if (e instanceof Error && e.message === 'NO_PROJECT') {
+			errorMessage.value = t('project.create.addProjectRequired')
+			return
+		}
+		throw e
+	} finally {
+		adding.value = false
+	}
+}
+
+function putBack(text: string) {
+	newTaskTitle.value = newTaskTitle.value === '' ? text : `${text}\n${newTaskTitle.value}`
+}
+
+// The lines that failed, indented only below a parent that failed too.
+function failedLines(lines: TaskWithParent[], created: Map<number, ITask>) {
+	const depths = new Map<number, number>()
+	return lines.flatMap(({title, parentIndex}, index) => {
+		if (title === '' || created.has(index)) {
+			return []
+		}
+		const parentDepth = depths.get(parentIndex ?? -1)
+		const depth = parentDepth === undefined ? 0 : parentDepth + 1
+		depths.set(index, depth)
+		return [`${'  '.repeat(depth)}${title}`]
+	}).join('\n')
+}
+
+async function createTasks(text: string) {
+	const context = captureClientRequestContext()
+	const magicMode = authStore.settings.frontend_settings.quick_add_magic_mode
+	const lines = parseSubtasksViaIndention(text, magicMode)
+
+	let currentProjectId = authStore.settings.default_project_id
+	if (typeof router.currentRoute.value.params.projectId !== 'undefined') {
+		currentProjectId = Number(router.currentRoute.value.params.projectId)
 	}
 
-	const context = captureClientRequestContext()
-	const taskTitleBackup = newTaskTitle.value
-	// Keyed by the title the task had before quick add magic parsed it. A Map,
-	// because a user-entered `__proto__` would corrupt plain-object lookups.
-	const createdTasks = new Map<ITask['title'], ITask>()
-	const tasksToCreate = parseSubtasksViaIndention(newTaskTitle.value, authStore.settings.frontend_settings.quick_add_magic_mode)
-
 	// We ensure all labels exist prior to passing them down to the create task method
-	// In the store it will only ever see one task at a time so there's no way to reliably 
+	// In the store it will only ever see one task at a time so there's no way to reliably
 	// check if a new label was created before (because everything happens async).
-	const allLabels = tasksToCreate.map(({title}) => getLabelsFromPrefix(title, authStore.settings.frontend_settings.quick_add_magic_mode) ?? [])
+	const allLabels = lines.map(({title}) => getLabelsFromPrefix(title, magicMode) ?? [])
 	const requestedLabels = [...new Set(allLabels.flat())]
 	const {skipped} = await ensureLabelsExist(requestedLabels, context)
 	assertClientRequestContext(context)
@@ -151,96 +192,65 @@ async function addTask() {
 	// Skipped labels (e.g. link shares may not create them) don't block task creation; just tell the user.
 	reportSkippedLabels(skipped)
 
-	let currentProjectId = authStore.settings.default_project_id
-	if (typeof router.currentRoute.value.params.projectId !== 'undefined') {
-		currentProjectId = Number(router.currentRoute.value.params.projectId)
+	const entries = await Promise.all(lines
+		.map(({title, project}, line) => ({title, project, line}))
+		.filter(({title}) => title !== '')
+		.map(async ({title, project, line}) => ({
+			line,
+			title,
+			project_id: (project !== null
+				? await findProjectId({project, projectId: 0})
+				: currentProjectId) || authStore.settings.default_project_id || 0,
+		})))
+
+	// Input like a lone bullet passes the empty check but parses to nothing.
+	if (entries.length === 0) {
+		putBack(text)
+		errorMessage.value = t('project.create.addTitleRequired')
+		return
+	}
+
+	assertClientRequestContext(context)
+	const bulk = await createNewTasksBulk(entries.map(({title, project_id}) => ({title, project_id})))
+	const created = new Map<number, ITask>()
+	entries.forEach(({line}, index) => {
+		const task = bulk.tasks[index]
+		if (task) {
+			created.set(line, task)
+		}
+	})
+
+	const createRelation = async ({parentIndex}: TaskWithParent, line: number) => {
+		const task = created.get(line)
+		const parent = created.get(parentIndex ?? -1)
+		if (!task || !parent) {
+			return
+		}
+
+		assertClientRequestContext(context)
+		await createRelationMutation.mutateAsync({
+			taskId: task.id!,
+			other_task_id: parent.id,
+			relation_kind: RELATION_KIND.PARENTTASK,
+		})
 	}
 
 	try {
-		newTaskTitle.value = ''
-
-		const entries = await Promise.all(tasksToCreate
-			.filter(({title}) => title !== '')
-			.map(async ({title, project}) => ({
-				title,
-				project_id: (project !== null
-					? await findProjectId({project, projectId: 0})
-					: currentProjectId) || authStore.settings.default_project_id || 0,
-			})))
-
-		// Input like a lone bullet passes the empty check but parses to nothing.
-		if (entries.length === 0) {
-			newTaskTitle.value = taskTitleBackup
-			errorMessage.value = t('project.create.addTitleRequired')
-			return
-		}
-
-		// Separate from createdTasks: duplicate lines create two tasks but collapse
-		// into a single map entry.
-		const allCreated: ITask[] = []
-
-		assertClientRequestContext(context)
-		const bulk = await createNewTasksBulk(entries)
-		entries.forEach(({title}, index) => {
-			const task = bulk.tasks[index]
-			if (task === null) {
-				return
-			}
-			createdTasks.set(title, task)
-			allCreated.push(task)
-		})
-
-		const allParentTasks = tasksToCreate.filter(t => t.parent !== null).map(t => t.parent)
-		const createRelation = async (t: TaskWithParent) => {
-			const createdTask = createdTasks.get(t.title)
-			if (typeof createdTask === 'undefined') {
-				return
-			}
-
-			const isParent = allParentTasks.includes(t.title)
-			if (t.parent === null && !isParent) {
-				return
-			}
-
-			const createdParentTask = createdTasks.get(t.parent ?? '')
-			if (typeof createdTask === 'undefined' || typeof createdParentTask === 'undefined') {
-				return
-			}
-
-			assertClientRequestContext(context)
-			const rel = await createRelationMutation.mutateAsync({
-				taskId: createdTask.id!,
-				other_task_id: createdParentTask.id,
-				relation_kind: RELATION_KIND.PARENTTASK,
-			})
-
-			return rel
-		}
-
-		try {
-			await runWrites(tasksToCreate, createRelation, configStore.concurrent_writes)
-		} catch (e) {
-			// The tasks themselves exist by now — reporting and moving on beats
-			// restoring the input and letting the user duplicate all of them.
-			error(e)
-		}
-
-		assertClientRequestContext(context)
-		if (allCreated.length > 0) {
-			emit('tasksAdded', allCreated)
-		}
-
-		if (bulk.error !== null) {
-			newTaskTitle.value = taskTitleBackup
-			error(bulk.error)
-		}
+		await runWrites([...lines.entries()], ([index, line]) => createRelation(line, index), configStore.concurrent_writes)
 	} catch (e) {
-		newTaskTitle.value = taskTitleBackup
-		if (e instanceof Error && e.message === 'NO_PROJECT') {
-			errorMessage.value = t('project.create.addProjectRequired')
-			return
-		}
-		throw e
+		// The tasks themselves exist by now — reporting and moving on beats
+		// restoring the input and letting the user duplicate all of them.
+		error(e)
+	}
+
+	assertClientRequestContext(context)
+	if (created.size > 0) {
+		emit('tasksAdded', [...created.values()])
+	}
+
+	if (bulk.error !== null) {
+		putBack(created.size === 0 ? text : failedLines(lines, created))
+		error(bulk.error)
 	}
 }
 
@@ -256,7 +266,7 @@ function handleEnter(e: KeyboardEvent) {
 	}
 
 	e.preventDefault()
-	addTask()
+	return addTask()
 }
 
 function focusTaskInput() {

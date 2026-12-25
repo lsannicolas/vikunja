@@ -99,7 +99,7 @@
 										@blur="saveBucketTitle(bucket.id, ($event.target as HTMLElement).textContent as string)"
 										@click="focusBucketTitle"
 									>
-										{{ bucket.title }}
+										{{ unsavedBucketTitles[bucket.id] ?? bucket.title }}
 									</h2>
 									<span
 										v-if="bucket.limit > 0 || alwaysShowBucketTaskCount || onWorkBoard"
@@ -822,18 +822,24 @@ async function focusBucketTitle(e: Event) {
 	target.focus()
 }
 
+// The typed name of a column whose rename failed, so that it need not be typed again.
+const unsavedBucketTitles = ref<Record<number, string>>({})
+
 async function saveBucketTitle(bucketId: number, bucketTitle: string) {
 	
 	const bucket = getBucketById(bucketId)
 	if (bucket?.title === bucketTitle) {
+		delete unsavedBucketTitles.value[bucketId]
 		bucketTitleEditable.value = false
 		return
 	}
 	
+	unsavedBucketTitles.value[bucketId] = bucketTitle
 	await updateBucket({
 		id: bucketId,
 		title: bucketTitle,
 	}, saveBucketTitleMutation)
+	delete unsavedBucketTitles.value[bucketId]
 	bucketTitleEditable.value = false
 }
 

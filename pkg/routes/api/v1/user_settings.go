@@ -150,7 +150,7 @@ func UpdateGeneralUserSettings(c *echo.Context) error {
 		return err
 	}
 
-	s := db.NewSession()
+	s := db.NewWriteSession()
 	defer s.Close()
 
 	user, err := user2.GetUserWithEmail(s, &user2.User{ID: u.ID})

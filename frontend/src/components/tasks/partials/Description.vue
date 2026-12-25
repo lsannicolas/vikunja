@@ -46,6 +46,7 @@
 			:storage-key="descriptionStorageKey"
 			@update:modelValue="saveWithDelay"
 			@save="save"
+			@discard="discard"
 		/>
 	</div>
 </template>
@@ -58,7 +59,8 @@ import {useI18n} from 'vue-i18n'
 import CustomTransition from '@/components/misc/CustomTransition.vue'
 import Editor from '@/components/input/AsyncEditor'
 
-import { clearEditorDraft } from '@/helpers/editorDraftStorage'
+import {clearEditorDraft, loadEditorDraft, saveEditorDraft} from '@/helpers/editorDraftStorage'
+import {saveInTurn, textOnItsWay} from '@/helpers/saveInTurn'
 import { isEditorContentEmpty } from '@/helpers/editorContentEmpty'
 import {generateAttachmentUrl} from '@/helpers/attachments'
 import type {Task as ITask} from '@/client/generated'
@@ -75,6 +77,7 @@ const emit = defineEmits<{
 }>()
 
 const description = ref<string>('')
+// Until the server has the text on the screen, also while it is on its way.
 const hasChanges = ref(false)
 watch(
 	() => [props.modelValue.id, props.modelValue.description] as const,
@@ -158,20 +161,22 @@ const descriptionStorageKey = computed(() => `task-description-${props.modelValu
 
 const isEmpty = computed(() => isEditorContentEmpty(description.value))
 
+function cancelDelayedSave() {
+	if (changeTimeout.value !== null) {
+		clearTimeout(changeTimeout.value)
+	}
+}
+
 async function saveWithDelay() {
-	if (description.value === props.modelValue.description) {
+	cancelDelayedSave()
+	saved.value = false
+	if (description.value === props.modelValue.description && textOnItsWay(descriptionStorageKey.value) === undefined) {
 		hasChanges.value = false
-		if (changeTimeout.value !== null) {
-			clearTimeout(changeTimeout.value)
-		}
+		clearEditorDraft(descriptionStorageKey.value)
 		return
 	}
 
 	hasChanges.value = true
-	if (changeTimeout.value !== null) {
-		clearTimeout(changeTimeout.value)
-	}
-
 	changeTimeout.value = setTimeout(async () => {
 		await save()
 	}, 5000)
@@ -179,9 +184,6 @@ async function saveWithDelay() {
 
 onBeforeUnmount(async () => {
 	await save() // Save before unmounting to handle modal race condition
-	if (changeTimeout.value !== null) {
-		clearTimeout(changeTimeout.value)
-	}
 	if (savedTimeout.value !== null) {
 		clearTimeout(savedTimeout.value)
 	}
@@ -192,36 +194,56 @@ onBeforeUnmount(async () => {
 
 onBeforeRouteLeave(() => save())
 
+// Escape goes back to the text the server has, or is about to have.
+function discard() {
+	cancelDelayedSave()
+	const onItsWay = textOnItsWay(descriptionStorageKey.value)
+	description.value = onItsWay ?? props.modelValue.description ?? ''
+	hasChanges.value = onItsWay !== undefined
+	if (onItsWay === undefined) {
+		clearEditorDraft(descriptionStorageKey.value, description.value)
+	} else if (loadEditorDraft(descriptionStorageKey.value) === null) {
+		// That save can still fail.
+		saveEditorDraft(descriptionStorageKey.value, onItsWay)
+	}
+}
+
 async function save() {
-	if (!hasChanges.value) {
+	cancelDelayedSave()
+	const id = props.modelValue.id!
+	const text = description.value
+	const storageKey = descriptionStorageKey.value
+	if (!hasChanges.value || textOnItsWay(storageKey) === text) {
 		return
 	}
 
-	hasChanges.value = false
-	if (changeTimeout.value !== null) {
-		clearTimeout(changeTimeout.value)
-	}
 	saved.value = false
 	saving.value = true
 
 	try {
-		const updated = await updateTask.mutateAsync({
-			...props.modelValue,
-			id: props.modelValue.id!,
-			description: description.value,
+		await saveInTurn(storageKey, text, async signal => {
+			const updated = await updateTask.mutateAsync({
+				id,
+				description: text,
+				signal,
+			})
+			clearEditorDraft(storageKey, text)
+			if (props.modelValue.id !== id) return
+			if (description.value === text) {
+				hasChanges.value = false
+				description.value = updated.description ?? text
+			}
+			emit('update:modelValue', updated)
 		})
-		emit('update:modelValue', updated)
 
-		// Clear draft from localStorage when saved successfully
-		clearEditorDraft(descriptionStorageKey.value)
-
-		saved.value = true
+		// Not while newer words are waiting for their own save.
+		saved.value = !hasChanges.value
 	} catch (error) {
 		// If the task was deleted (404), silently skip saving
 		if ((error as {status?: number} | null)?.status === 404) {
+			hasChanges.value = false
 			return
 		}
-		hasChanges.value = true
 		// Re-throw other errors
 		throw error
 	} finally {

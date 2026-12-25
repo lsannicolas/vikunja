@@ -20,11 +20,13 @@ import (
 	"context"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 
 	"code.vikunja.io/api/pkg/db"
 	"code.vikunja.io/api/pkg/models"
 	"code.vikunja.io/api/pkg/modules/humabridge"
+	"code.vikunja.io/api/pkg/web"
 	"code.vikunja.io/api/pkg/web/handler"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -286,11 +288,55 @@ func tasksUpdate(ctx context.Context, in *struct {
 	if err := convertToHTML(ctx, &task.Description); err != nil {
 		return nil, translateDomainError(err)
 	}
-	if err := handler.DoUpdate(ctx, task, a); err != nil {
+	if fields, isPatch := humabridge.PatchedFields(ctx); isPatch {
+		task, err = patchTask(ctx, task, fields, a)
+	} else {
+		err = handler.DoUpdate(ctx, task, a)
+	}
+	if err != nil {
 		return nil, translateDomainError(err)
 	}
 	convertTasksToMarkdown(ctx, task)
 	return &singleBody[models.Task]{Body: task}, nil
+}
+
+// patchTask saves only the fields a PATCH changed, onto the task as it is stored now.
+func patchTask(ctx context.Context, task *models.Task, fields []string, a web.Auth) (*models.Task, error) {
+	fields = slices.DeleteFunc(fields, func(field string) bool { return !models.IsTaskUpdateField(field) })
+	if len(fields) == 0 {
+		return readWritableTask(task.ID, a)
+	}
+	if !slices.Contains(fields, "project_id") {
+		task.ProjectID = 0
+	}
+	update := &models.BulkTask{
+		TaskIDs: []int64{task.ID},
+		Fields:  fields,
+		Values:  task,
+	}
+	if err := handler.DoUpdate(ctx, update, a); err != nil {
+		if models.IsErrBulkTasksNeedAtLeastOne(err) {
+			return nil, models.ErrTaskDoesNotExist{ID: task.ID}
+		}
+		return nil, err
+	}
+	return update.Tasks[0], nil
+}
+
+// readWritableTask answers a PATCH that changed nothing a task update stores, such as its labels.
+func readWritableTask(id int64, a web.Auth) (*models.Task, error) {
+	s := db.NewReadSession()
+	defer s.Close()
+
+	task := &models.Task{ID: id}
+	canUpdate, err := task.CanUpdate(s, a)
+	if err != nil {
+		return nil, err
+	}
+	if !canUpdate {
+		return nil, handler.ErrGenericForbidden{}
+	}
+	return task, task.ReadOne(s, a)
 }
 
 func tasksDelete(ctx context.Context, in *struct {
