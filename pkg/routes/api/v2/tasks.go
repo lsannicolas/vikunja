@@ -20,11 +20,13 @@ import (
 	"context"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 
 	"code.vikunja.io/api/pkg/db"
 	"code.vikunja.io/api/pkg/models"
 	"code.vikunja.io/api/pkg/modules/humabridge"
+	"code.vikunja.io/api/pkg/web"
 	"code.vikunja.io/api/pkg/web/handler"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -286,11 +288,37 @@ func tasksUpdate(ctx context.Context, in *struct {
 	if err := convertToHTML(ctx, &task.Description); err != nil {
 		return nil, translateDomainError(err)
 	}
-	if err := handler.DoUpdate(ctx, task, a); err != nil {
+	fields, _ := humabridge.PatchedFields(ctx)
+	fields = slices.DeleteFunc(fields, func(field string) bool { return !models.IsTaskUpdateField(field) })
+	if len(fields) == 0 {
+		err = handler.DoUpdate(ctx, task, a)
+	} else {
+		task, err = updateTaskFields(ctx, task, fields, a)
+	}
+	if err != nil {
 		return nil, translateDomainError(err)
 	}
 	convertTasksToMarkdown(ctx, task)
 	return &singleBody[models.Task]{Body: task}, nil
+}
+
+// updateTaskFields saves only the fields a PATCH changed, onto the task as it is stored now.
+func updateTaskFields(ctx context.Context, task *models.Task, fields []string, a web.Auth) (*models.Task, error) {
+	if !slices.Contains(fields, "project_id") {
+		task.ProjectID = 0
+	}
+	update := &models.BulkTask{
+		TaskIDs: []int64{task.ID},
+		Fields:  fields,
+		Values:  task,
+	}
+	if err := handler.DoUpdate(ctx, update, a); err != nil {
+		if models.IsErrBulkTasksNeedAtLeastOne(err) {
+			return nil, models.ErrTaskDoesNotExist{ID: task.ID}
+		}
+		return nil, err
+	}
+	return update.Tasks[0], nil
 }
 
 func tasksDelete(ctx context.Context, in *struct {
