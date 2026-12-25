@@ -71,15 +71,18 @@ async function newLabel() {
 
 	isSubmitting.value = true
 
+	let newLabel
 	try {
-		const newLabel = await createLabelMutation.mutateAsync(label.value)
-		router.push({
-			name: 'labels.index',
-			params: {id: newLabel.id},
-		})
-		success({message: t('label.create.success')})
-	} finally {
+		newLabel = await createLabelMutation.mutateAsync(label.value)
+	} catch (e) {
 		isSubmitting.value = false
+		throw e
 	}
+	// Stays busy once it is made: a second tap can still land while this page is leaving.
+	router.push({
+		name: 'labels.index',
+		params: {id: newLabel.id},
+	})
+	success({message: t('label.create.success')})
 }
 </script>

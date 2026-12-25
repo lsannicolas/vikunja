@@ -69,15 +69,18 @@ async function duplicate() {
 	}
 	isDuplicating.value = true
 
+	let duplicated
 	try {
-		const duplicated = await duplicateProject.mutateAsync({
+		duplicated = await duplicateProject.mutateAsync({
 			projectId: project.value.id,
 			parentProjectId: parentProject.value?.id ?? 0,
 			duplicateShares: duplicateShares.value,
 		})
-		await router.push({name: 'project.index', params: {projectId: duplicated.id}})
-	} finally {
+	} catch (e) {
 		isDuplicating.value = false
+		throw e
 	}
+	// Stays busy once it is made: a second tap can still land while this page is leaving.
+	await router.push({name: 'project.index', params: {projectId: duplicated.id}})
 }
 </script>

@@ -85,11 +85,14 @@ async function createProject() {
 		project.parent_project_id = parentProject.value.id
 	}
 
+	let created
 	try {
-		const created = await createMutation.mutateAsync(project)
-		await router.push({name: 'project.index', params: {projectId: created.id}})
-	} finally {
+		created = await createMutation.mutateAsync(project)
+	} catch (e) {
 		isSubmitting.value = false
+		throw e
 	}
+	// Stays busy once it is made: a second tap can still land while this page is leaving.
+	await router.push({name: 'project.index', params: {projectId: created.id}})
 }
 </script>

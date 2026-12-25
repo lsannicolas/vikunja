@@ -9,6 +9,7 @@ const sdk = vi.hoisted(() => ({
 	projectViewBucketsTasksList: vi.fn(),
 	projectViewTasksList: vi.fn(),
 	bucketsUpdate: vi.fn(),
+	bucketsCreate: vi.fn(),
 	tasksCreate: vi.fn(),
 }))
 const {projectViewBucketsTasksList: loadBoard, projectViewTasksList: loadBucketPage, bucketsUpdate: updateBucket} = sdk
@@ -306,6 +307,22 @@ describe('ProjectKanban', () => {
 		await flushPromises()
 		expect(updateBucket).toHaveBeenCalledTimes(2)
 		expect(title.text()).toBe('Waiting')
+	})
+
+	it('makes one column when Enter is pressed twice', async () => {
+		let answer!: (value: unknown) => void
+		sdk.bucketsCreate.mockReturnValue(new Promise(resolve => { answer = resolve }))
+		const wrapper = await mountKanban({BucketDraggable: DRAGGABLE_STUB})
+		;(wrapper.vm as unknown as {showNewBucketInput: boolean}).showNewBucketInput = true
+		await nextTick()
+		const input = wrapper.find('.new-bucket input')
+		await input.setValue('Later')
+		await input.trigger('keyup.enter')
+		await input.trigger('keyup.enter')
+		answer({data: {id: 4, title: 'Later', position: 400}})
+		await flushPromises()
+
+		expect(sdk.bucketsCreate).toHaveBeenCalledTimes(1)
 	})
 
 	it('does nothing when the dropped bucket is gone', async () => {

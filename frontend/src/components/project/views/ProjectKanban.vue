@@ -780,17 +780,25 @@ function scrollTaskContainerToTop(bucketId: number) {
 	bucketEl.scrollTop = 0
 }
 
+let creatingBucket = false
+
 async function createNewBucket() {
-	if (newBucketTitle.value === '') {
+	const title = newBucketTitle.value
+	if (title === '' || creatingBucket) {
 		return
 	}
 
-	await createBucketMutation.mutateAsync({
-		project: projectId.value,
-		view: props.viewId,
-		bucket: {title: newBucketTitle.value},
-	})
-	newBucketTitle.value = ''
+	creatingBucket = true
+	try {
+		await createBucketMutation.mutateAsync({
+			project: projectId.value,
+			view: props.viewId,
+			bucket: {title},
+		})
+		if (newBucketTitle.value === title) newBucketTitle.value = ''
+	} finally {
+		creatingBucket = false
+	}
 }
 
 function deleteBucketModal(bucketId: number) {
