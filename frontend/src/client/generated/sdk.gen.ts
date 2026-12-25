@@ -2625,7 +2625,7 @@ export const patchTasksRead = <ThrowOnError extends boolean = true>(options: Opt
 /**
  * Update a task
  *
- * Replaces all of a task's fields; requires write access. Setting project_id to a different project moves the task and also requires write access to the target project. Use PATCH for a partial update.
+ * Replaces all of a task's fields; requires write access. Setting project_id to a different project moves the task and also requires write access to the target project. Use PATCH for a partial update. With description_base, the description is only replaced while it still is that text; otherwise nothing is saved and a 409 (code 4043) carries the stored description in details.description.
  */
 export const tasksUpdate = <ThrowOnError extends boolean = true>(options: Options<TasksUpdateData, ThrowOnError>): RequestResult<TasksUpdateResponses, TasksUpdateErrors, ThrowOnError> => (options.client ?? client).put<TasksUpdateResponses, TasksUpdateErrors, ThrowOnError>({
     security: [{

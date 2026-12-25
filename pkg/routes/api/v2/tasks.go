@@ -18,6 +18,7 @@ package apiv2
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/url"
 	"slices"
@@ -26,6 +27,7 @@ import (
 	"code.vikunja.io/api/pkg/db"
 	"code.vikunja.io/api/pkg/models"
 	"code.vikunja.io/api/pkg/modules/humabridge"
+	"code.vikunja.io/api/pkg/richtext"
 	"code.vikunja.io/api/pkg/web"
 	"code.vikunja.io/api/pkg/web/handler"
 
@@ -107,7 +109,7 @@ func RegisterTaskRoutes(api huma.API) {
 	Register(api, huma.Operation{
 		OperationID: "tasks-update",
 		Summary:     "Update a task",
-		Description: "Replaces all of a task's fields; requires write access. Setting project_id to a different project moves the task and also requires write access to the target project. Use PATCH for a partial update.",
+		Description: "Replaces all of a task's fields; requires write access. Setting project_id to a different project moves the task and also requires write access to the target project. Use PATCH for a partial update. With description_base, the description is only replaced while it still is that text; otherwise nothing is saved and a 409 (code 4043) carries the stored description in details.description.",
 		Method:      "PUT",
 		Path:        "/tasks/{task}",
 		Tags:        tags,
@@ -273,11 +275,17 @@ func addPositionsToTasks(tasks ...*models.Task) error {
 	return models.AddPositionsToTasks(s, tasks)
 }
 
-// Body matches the read shape so AutoPatch's GET→PUT echo of max_permission validates.
+// taskUpdateBody matches the read shape so AutoPatch's GET→PUT echo of max_permission validates.
+type taskUpdateBody struct {
+	models.Task
+	MaxPermission   models.Permission `json:"max_permission" readOnly:"true" doc:"The maximum permission the requesting user has on this task (0=read, 1=read/write, 2=admin)."`
+	DescriptionBase *string           `json:"description_base,omitempty" writeOnly:"true" doc:"Optional: the description your edit started from, exactly as you read it. If the stored description is another one by now, nothing is saved and the answer is a 409 with code 4043 and the stored one in details.description. Leave it out to replace whatever is stored."`
+}
+
 func tasksUpdate(ctx context.Context, in *struct {
 	ID     int64  `path:"task"`
 	Format string `query:"format" enum:"html,markdown" doc:"How rich-text fields are exchanged. See the API description."`
-	Body   taskReadOneBody
+	Body   taskUpdateBody
 }) (*singleBody[models.Task], error) {
 	a, err := authFromCtx(ctx)
 	if err != nil {
@@ -289,9 +297,14 @@ func tasksUpdate(ctx context.Context, in *struct {
 		return nil, translateDomainError(err)
 	}
 	if fields, isPatch := humabridge.PatchedFields(ctx); isPatch {
-		task, err = patchTask(ctx, task, fields, a)
+		task, err = patchTask(ctx, task, fields, in.Body.DescriptionBase, a)
 	} else {
-		err = handler.DoUpdate(ctx, task, a)
+		err = handler.DoUpdate(ctx, fromDescription(ctx, task, in.Body.DescriptionBase, task), a)
+	}
+	var changed models.ErrTaskDescriptionChanged
+	if errors.As(err, &changed) {
+		convertToMarkdown(ctx, &changed.Description)
+		return nil, translateDomainError(changed)
 	}
 	if err != nil {
 		return nil, translateDomainError(err)
@@ -300,8 +313,33 @@ func tasksUpdate(ctx context.Context, in *struct {
 	return &singleBody[models.Task]{Body: task}, nil
 }
 
+// fromDescription makes the update depend on the description its edit started from, if the request names one.
+// A description that is stored already is no conflict: it is the same request sent again after a lost answer.
+func fromDescription(ctx context.Context, task *models.Task, base *string, update handler.CObject) handler.CObject {
+	if base == nil {
+		return update
+	}
+	description := task.Description
+	return &models.TaskUpdateFromDescription{
+		TaskID:    task.ID,
+		ProjectID: task.ProjectID,
+		Matches: func(stored string) bool {
+			if stored == *base || stored == description {
+				return true
+			}
+			if !requestWantsMarkdown(ctx) {
+				return false
+			}
+			markdown, err := richtext.HTMLToMarkdown(stored)
+			return err == nil && markdown == *base
+		},
+		CRUDable:    update,
+		Permissions: update,
+	}
+}
+
 // patchTask saves only the fields a PATCH changed, onto the task as it is stored now.
-func patchTask(ctx context.Context, task *models.Task, fields []string, a web.Auth) (*models.Task, error) {
+func patchTask(ctx context.Context, task *models.Task, fields []string, descriptionBase *string, a web.Auth) (*models.Task, error) {
 	fields = slices.DeleteFunc(fields, func(field string) bool { return !models.IsTaskUpdateField(field) })
 	if len(fields) == 0 {
 		return readWritableTask(task.ID, a)
@@ -309,12 +347,15 @@ func patchTask(ctx context.Context, task *models.Task, fields []string, a web.Au
 	if !slices.Contains(fields, "project_id") {
 		task.ProjectID = 0
 	}
+	if !slices.Contains(fields, "description") {
+		descriptionBase = nil
+	}
 	update := &models.BulkTask{
 		TaskIDs: []int64{task.ID},
 		Fields:  fields,
 		Values:  task,
 	}
-	if err := handler.DoUpdate(ctx, update, a); err != nil {
+	if err := handler.DoUpdate(ctx, fromDescription(ctx, task, descriptionBase, update), a); err != nil {
 		if models.IsErrBulkTasksNeedAtLeastOne(err) {
 			return nil, models.ErrTaskDoesNotExist{ID: task.ID}
 		}

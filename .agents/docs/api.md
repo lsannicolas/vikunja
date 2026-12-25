@@ -12,6 +12,7 @@
 
 - v2 verbs: POST creates, PUT/PATCH update. (v1: PUT creates, POST updates.)
 - kebab-case URLs, snake_case JSON.
+- A task `PUT`/`PATCH` may send `description_base`, the description its edit started from. If another one is stored by then, nothing is saved and the answer is a 409 with code 4043 and the stored text in `details.description` (`pkg/models/task_description_base.go`). Without it the last write wins. Only the task page sends it.
 - Standard CRUD in both versions goes through the `pkg/web/handler/` `Do*` functions, which call the model's `Can*` methods.
 - Permissions live in the model (`CanRead`/`CanWrite`/`CanCreate`/`CanDelete`), never in CRUD handlers. One exception: non-CRUD v2 actions have no `Do*` wrapper, so the handler must load the entity and call `Can*` itself. The `api-v2-routes` skill shows the shape.
 
