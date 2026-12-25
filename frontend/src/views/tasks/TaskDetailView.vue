@@ -681,7 +681,7 @@ import isEqual from 'fast-deep-equal'
 
 import {useTask} from '@/composables/useTask'
 import {getHexColor} from '@/helpers/task'
-import {createTaskDraft} from '@/helpers/task'
+import {createTaskDraft, undoRepeat} from '@/helpers/task'
 
 import type {Task as ITask} from '@/client/generated'
 import type {ProjectResponse} from '@/client/queries/projects'
@@ -1196,7 +1196,7 @@ function openAttachments() {
 	})
 }
 
-async function saveTask(changes: Partial<ITask>, undoCallback?: () => void) {
+async function saveTask(changes: Partial<ITask>, undoCallback?: (stored: ITask) => void) {
 	if (!canWrite.value) {
 		return
 	}
@@ -1242,10 +1242,11 @@ async function saveTask(changes: Partial<ITask>, undoCallback?: () => void) {
 	setActiveFields()
 
 	let actions: MessageAction[] = []
-	if (undoCallback) {
+	if (undoCallback && stored) {
+		const held = stored
 		actions = [{
 			title: t('task.undo'),
-			callback: undoCallback,
+			callback: () => undoCallback(held),
 		}]
 	}
 	success({message: t('task.detail.updateSuccess')}, actions)
@@ -1300,7 +1301,19 @@ async function toggleTaskDone() {
 		playPopSound()
 	}
 
-	await saveTask({done}, toggleTaskDone)
+	const {id} = task.value
+	const before = taskQuery.task.value ?? task.value
+	const isRepeating = (before.repeat_after ?? 0) > 0 || before.repeat_mode === TASK_REPEAT_MODES.REPEAT_MODE_MONTH
+	await saveTask({done}, async after => {
+		// Read again: what was written in it meanwhile, here or elsewhere, stays.
+		const now = isRepeating ? (await taskQuery.refetch()).data : undefined
+		await updateTask.mutateAsync({
+			...(isRepeating ? undoRepeat(before, now?.id === id ? now : after) : {}),
+			id,
+			done: !done,
+		})
+		success({message: t('task.detail.updateSuccess')})
+	})
 }
 
 async function markDoneAndGoBack() {

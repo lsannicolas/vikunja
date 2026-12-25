@@ -67,7 +67,14 @@ function toast(type: 'error' | 'success', title: string, e: unknown, actions: Ac
 	})
 }
 
+const shown = new WeakSet<Error>()
+
 export function error(e: unknown, actions: Action[] = []) {
+	// A failed save comes by twice when nobody catches it: from the mutation, and again as an uncaught error.
+	if (e instanceof Error) {
+		if (shown.has(e)) return
+		shown.add(e)
+	}
 	// The 3s library default is too short to notice and read an error.
 	toast('error', i18n.global.t('error.error'), e, actions, {duration: 10_000})
 }

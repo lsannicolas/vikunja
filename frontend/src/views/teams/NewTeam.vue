@@ -87,10 +87,10 @@ async function createTeam() {
 	try {
 		response = await createTeamMutation.mutateAsync(team)
 	} catch {
-		return
-	} finally {
 		isSubmitting.value = false
+		return
 	}
+	// Stays busy once it is made: a second tap can still land while this page is leaving.
 	router.push({
 		name: 'teams.edit',
 		params: { id: response.id },

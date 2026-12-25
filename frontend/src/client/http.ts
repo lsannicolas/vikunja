@@ -6,6 +6,7 @@ import {
 	captureClientRequestContext,
 	type ClientRequestContext,
 } from '@/client/requestContext'
+import {createAnswered, createFailed, giveCreateAnId} from '@/client/createIds'
 import {normalizeProblemBody} from '@/client/problem'
 import {getToken, getTokenIdentity, refreshToken} from '@/helpers/auth'
 import {getApiBaseUrl} from '@/helpers/apiUrl'
@@ -73,6 +74,7 @@ export function configureApiClient(): void {
 	client.interceptors.response.clear()
 	client.interceptors.error.clear()
 
+	client.interceptors.request.use(giveCreateAnId)
 	client.interceptors.request.use((request, options: ResolvedRequestOptions) => {
 		const context = captureClientRequestContext()
 		assertClientRequestMatchesContext(request, context, options.baseUrl)
@@ -157,5 +159,9 @@ export function configureApiClient(): void {
 		return fenceResponseBody(retryResponse, context, options)
 	})
 
-	client.interceptors.error.use((error, response) => normalizeProblemBody(error, response))
+	client.interceptors.response.use(createAnswered)
+	client.interceptors.error.use((error, response, request) => {
+		createFailed(request)
+		return normalizeProblemBody(error, response)
+	})
 }

@@ -49,6 +49,19 @@ describe('error', () => {
 	})
 })
 
+describe('an error that comes by twice', () => {
+	it('is shown once, and a new one like it is shown again', () => {
+		vi.mocked(notify).mockClear()
+		const failed = new Error('Failed to fetch')
+		error(failed)
+		error(failed)
+		expect(notify).toHaveBeenCalledTimes(1)
+
+		error(new Error('Failed to fetch'))
+		expect(notify).toHaveBeenCalledTimes(2)
+	})
+})
+
 describe('getErrorText', () => {
 	it.each([null, undefined])('handles an empty rejection reason (%s)', reason => {
 		expect(getErrorText(reason)).toBe('')

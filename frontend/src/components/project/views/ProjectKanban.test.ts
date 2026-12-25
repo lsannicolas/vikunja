@@ -9,6 +9,7 @@ const sdk = vi.hoisted(() => ({
 	projectViewBucketsTasksList: vi.fn(),
 	projectViewTasksList: vi.fn(),
 	bucketsUpdate: vi.fn(),
+	bucketsCreate: vi.fn(),
 	tasksCreate: vi.fn(),
 }))
 const {projectViewBucketsTasksList: loadBoard, projectViewTasksList: loadBucketPage, bucketsUpdate: updateBucket} = sdk
@@ -306,6 +307,60 @@ describe('ProjectKanban', () => {
 		await flushPromises()
 		expect(updateBucket).toHaveBeenCalledTimes(2)
 		expect(title.text()).toBe('Waiting')
+	})
+
+	describe('the column limit', () => {
+		async function openLimit() {
+			loadBoard.mockResolvedValue({data: {items: [buckets[0], buckets[1], {...buckets[2], limit: 5}]}})
+			const wrapper = await mountKanban({
+				BucketDraggable: DRAGGABLE_STUB,
+				draggable: DRAGGABLE_STUB,
+				Dropdown: {template: '<div><slot/></div>'},
+			})
+			;(wrapper.vm as unknown as {showSetLimitInput: boolean}).showSetLimitInput = true
+			await nextTick()
+			// The stub opens every column's menu, the board knows the last field.
+			return wrapper.findAll('input[type=number]').at(-1)!
+		}
+		const sent = () => updateBucket.mock.calls.map(([{body}]) => body.limit)
+
+		it('sends nothing for a field that is only empty for a moment', async () => {
+			const input = await openLimit()
+			vi.useFakeTimers()
+			try {
+				await input.setValue('')
+				await vi.advanceTimersByTimeAsync(1000)
+				await input.setValue('8')
+				await vi.advanceTimersByTimeAsync(3000)
+			} finally {
+				vi.useRealTimers()
+			}
+			expect(sent()).toEqual([8])
+		})
+
+		it('is gone when the field is left empty', async () => {
+			const input = await openLimit()
+			await input.setValue('')
+			await input.trigger('keyup.enter')
+			await flushPromises()
+			expect(sent()).toEqual([0])
+		})
+	})
+
+	it('makes one column when Enter is pressed twice', async () => {
+		let answer!: (value: unknown) => void
+		sdk.bucketsCreate.mockReturnValue(new Promise(resolve => { answer = resolve }))
+		const wrapper = await mountKanban({BucketDraggable: DRAGGABLE_STUB})
+		;(wrapper.vm as unknown as {showNewBucketInput: boolean}).showNewBucketInput = true
+		await nextTick()
+		const input = wrapper.find('.new-bucket input')
+		await input.setValue('Later')
+		await input.trigger('keyup.enter')
+		await input.trigger('keyup.enter')
+		answer({data: {id: 4, title: 'Later', position: 400}})
+		await flushPromises()
+
+		expect(sdk.bucketsCreate).toHaveBeenCalledTimes(1)
 	})
 
 	it('does nothing when the dropped bucket is gone', async () => {

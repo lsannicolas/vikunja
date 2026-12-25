@@ -60,6 +60,7 @@
 </template>
 
 <script setup lang="ts">
+import {ref} from 'vue'
 import {useRouter} from 'vue-router'
 
 import Editor from '@/components/input/AsyncEditor'
@@ -85,7 +86,7 @@ const {
 	markTitleTouched,
 } = useSavedFilterDraft()
 const createMutation = useCreateSavedFilterMutation(() => alive.value)
-const isLoading = createMutation.isPending
+const isLoading = ref(false)
 const showLoading = useDelayedLoading(isLoading)
 
 async function create() {
@@ -96,11 +97,14 @@ async function create() {
 	if (!payload) {
 		return
 	}
+	isLoading.value = true
 	const created = await createMutation.mutateAsync(payload).catch(() => undefined)
-	if (!alive.value) {
+	if (!created) {
+		isLoading.value = false
 		return
 	}
-	if (created) {
+	// Stays busy once it is made: a second tap can still land while this page is leaving.
+	if (alive.value) {
 		await router.push({
 			name: 'project.index',
 			params: {projectId: getProjectIdFromSavedFilterId(created.id)},

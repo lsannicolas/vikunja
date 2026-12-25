@@ -165,6 +165,54 @@ describe('configureApiClient', () => {
 		expect(requests[0].headers.get('Authorization')).toBe('Bearer current-token')
 	})
 
+	describe('the id of a create', () => {
+		const make = (body: unknown) => client.post({url: '/things', body, headers: {'Content-Type': 'application/json'}})
+		const lose = () => vi.mocked(fetch).mockImplementationOnce(async request => {
+			requests.push(request as Request)
+			throw new TypeError('Failed to fetch')
+		})
+		const ids = () => requests.map(request => request.headers.get('Idempotency-Key'))
+
+		it('is used again only when the same thing got no answer', async () => {
+			auth.token = 'current-token'
+			lose()
+			await expect(make({title: 'a'})).rejects.toBeInstanceOf(TypeError)
+			await make({title: 'a'})
+			await make({title: 'a'})
+
+			expect(ids()[0]).toMatch(/^[0-9a-f]{32}$/)
+			expect(ids()[1]).toBe(ids()[0])
+			expect(ids()[2]).not.toBe(ids()[0])
+		})
+
+		it('is used again when a proxy lost the answer', async () => {
+			responses = [new Response('', {status: 504}), ok()]
+			await make({title: 'b'}).catch(() => {})
+			await make({title: 'b'})
+
+			expect(ids()[0]).toBeTruthy()
+			expect(ids()[1]).toBe(ids()[0])
+		})
+
+		it('is new for another thing, for a twin sent at once and after another change', async () => {
+			lose()
+			await make({title: 'c'}).catch(() => {})
+			lose()
+			await Promise.all([make({title: 'c'}).catch(() => {}), make({title: 'd'}), make({title: 'c'})])
+			await make({title: 'c'})
+
+			expect(ids()[1]).toBe(ids()[0])
+			expect(new Set(ids()).size).toBe(4)
+		})
+
+		it('is not given to what only reads or changes', async () => {
+			await client.get({url: '/things'})
+			await client.put({url: '/things/1', body: {title: 'e'}})
+
+			expect(ids()).toEqual([null, null])
+		})
+	})
+
 	it('rejects a successful response from an older session for the same identity', async () => {
 		auth.token = 'session-token'
 		auth.type = 1
