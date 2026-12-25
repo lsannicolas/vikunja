@@ -145,6 +145,9 @@ async function removeLabel(label: Label) {
 	success({message: t('task.label.removeSuccess')})
 }
 
+// Kept until the label is made, so that trying again sends the same label (client/createIds.ts).
+let newLabelColor = getRandomColorHex()
+
 async function createAndAddLabel(title: string) {
 	if (props.taskId === 0) {
 		return
@@ -152,8 +155,9 @@ async function createAndAddLabel(title: string) {
 
 	const newLabel = await createLabelMutation.mutateAsync({
 		title,
-		hex_color: getRandomColorHex(),
+		hex_color: newLabelColor,
 	})
+	newLabelColor = getRandomColorHex()
 	await addLabel(newLabel, false)
 	success({message: t('task.label.addCreateSuccess')})
 }
