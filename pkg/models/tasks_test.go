@@ -1927,7 +1927,145 @@ func TestAddOneMonthToDate(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			assert.Equal(t, tt.want, addOneMonthToDate(tt.in))
+			assert.Equal(t, tt.want, addOneMonthToDate(tt.in, tt.in.Day()))
 		})
 	}
+}
+
+// inLosAngeles runs a test in the time zone of the server Slate runs on.
+func inLosAngeles(t *testing.T) *time.Location {
+	t.Helper()
+	before := config.ServiceTimeZone.GetString()
+	config.ServiceTimeZone.Set("America/Los_Angeles")
+	t.Cleanup(func() { config.ServiceTimeZone.Set(before) })
+	return config.GetTimeZone()
+}
+
+func TestRepeatKeepsTheHourWhenTheClocksChange(t *testing.T) {
+	loc := inLosAngeles(t)
+	at := func(year int, month time.Month, day, hour, minute int) time.Time {
+		return time.Date(year, month, day, hour, minute, 0, 0, loc)
+	}
+	const day = 24 * time.Hour
+
+	tests := []struct {
+		name     string
+		now, in  time.Time
+		interval time.Duration
+		want     time.Time
+	}{
+		{"daily into summer time", at(2027, 3, 13, 10, 0), at(2027, 3, 13, 9, 0), day, at(2027, 3, 14, 9, 0)},
+		{"daily after the change", at(2027, 3, 14, 10, 0), at(2027, 3, 14, 9, 0), day, at(2027, 3, 15, 9, 0)},
+		{"weekly into summer time", at(2027, 3, 10, 10, 0), at(2027, 3, 10, 9, 0), 7 * day, at(2027, 3, 17, 9, 0)},
+		{"daily into winter time", at(2027, 11, 6, 10, 0), at(2027, 11, 6, 9, 0), day, at(2027, 11, 7, 9, 0)},
+		{"weekly into winter time", at(2027, 11, 3, 10, 0), at(2027, 11, 3, 9, 0), 7 * day, at(2027, 11, 10, 9, 0)},
+		{"done early", at(2027, 3, 12, 10, 0), at(2027, 3, 13, 9, 0), day, at(2027, 3, 14, 9, 0)},
+		{"months late, minutes before the hour", at(2027, 7, 1, 8, 55), at(2027, 1, 1, 9, 0), day, at(2027, 7, 1, 9, 0)},
+		{"months late, minutes after the hour", at(2027, 7, 1, 9, 5), at(2027, 1, 1, 9, 0), day, at(2027, 7, 2, 9, 0)},
+		{"every six hours stays exact", at(2027, 3, 13, 22, 0), at(2027, 3, 13, 21, 0), 6 * time.Hour, at(2027, 3, 13, 21, 0).Add(6 * time.Hour)},
+		// 1:45 comes twice on 7 November. The first one is over at the second 1:30.
+		{"in the hour that comes twice", at(2027, 11, 7, 0, 30).Add(2 * time.Hour), at(2027, 11, 6, 1, 45), day, at(2027, 11, 8, 1, 45)},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, addRepeatIntervalToTime(tt.now, tt.in, tt.interval))
+		})
+	}
+
+	t.Run("monthly keeps the hour of the end date too", func(t *testing.T) {
+		oldTask := &Task{RepeatMode: TaskRepeatModeMonth, StartDate: at(2027, 2, 12, 9, 0), EndDate: at(2027, 2, 16, 17, 0)}
+		newTask := &Task{Done: true}
+		updateDone(oldTask, newTask)
+		assert.Equal(t, at(2027, 3, 12, 9, 0), newTask.StartDate)
+		assert.Equal(t, at(2027, 3, 16, 17, 0), newTask.EndDate)
+	})
+}
+
+func TestMonthlyRepeatKeepsTheWantedDay(t *testing.T) {
+	loc := inLosAngeles(t)
+	u := &user.User{ID: 1}
+	at := func(month time.Month, day int) time.Time {
+		return time.Date(2027, month, day, 9, 0, 0, 0, loc)
+	}
+	update := func(t *testing.T, id int64, change func(*Task), fields ...string) *Task {
+		t.Helper()
+		s := db.NewSession()
+		defer s.Close()
+		// Like a client: it reads the task, changes something and sends it back without RepeatMonthDays.
+		task := &Task{ID: id}
+		require.NoError(t, task.ReadOne(s, u))
+		task.RepeatMonthDays = nil
+		change(task)
+		require.NoError(t, task.updateSingleTask(s, u, fields))
+		require.NoError(t, s.Commit())
+		read := &Task{ID: id}
+		require.NoError(t, read.ReadOne(s, u))
+		return read
+	}
+	done := func(task *Task) { task.Done = true }
+	create := func(t *testing.T, task *Task) int64 {
+		t.Helper()
+		db.LoadAndAssertFixtures(t)
+		s := db.NewSession()
+		defer s.Close()
+		task.Title, task.ProjectID, task.RepeatMode = "monthly", 1, TaskRepeatModeMonth
+		require.NoError(t, task.Create(s, u))
+		require.NoError(t, s.Commit())
+		return task.ID
+	}
+
+	t.Run("31 january", func(t *testing.T) {
+		id := create(t, &Task{
+			DueDate:   at(time.January, 31),
+			StartDate: at(time.January, 30),
+			Reminders: []*TaskReminder{{Reminder: at(time.January, 29)}},
+		})
+		for _, want := range [][3]time.Time{
+			{at(time.February, 28), at(time.February, 28), at(time.February, 28)},
+			{at(time.March, 31), at(time.March, 30), at(time.March, 29)},
+			{at(time.April, 30), at(time.April, 30), at(time.April, 29)},
+			{at(time.May, 31), at(time.May, 30), at(time.May, 29)},
+		} {
+			// Any other edit in between leaves the wanted day alone.
+			update(t, id, func(task *Task) { task.Title += "!" })
+			task := update(t, id, done)
+			assert.False(t, task.Done)
+			assert.WithinDuration(t, want[0], task.DueDate, 0)
+			assert.WithinDuration(t, want[1], task.StartDate, 0)
+			require.Len(t, task.Reminders, 1)
+			assert.WithinDuration(t, want[2], task.Reminders[0].Reminder, 0)
+		}
+	})
+
+	t.Run("only the done field sent", func(t *testing.T) {
+		id := create(t, &Task{DueDate: at(time.January, 31)})
+		update(t, id, done, "done")
+		assert.WithinDuration(t, at(time.March, 31), update(t, id, done, "done").DueDate, 0)
+	})
+
+	t.Run("undone and done again", func(t *testing.T) {
+		id := create(t, &Task{DueDate: at(time.January, 31)})
+		update(t, id, done)
+		update(t, id, done)
+		update(t, id, func(task *Task) { task.DueDate = at(time.February, 28) })
+		assert.WithinDuration(t, at(time.March, 31), update(t, id, done).DueDate, 0)
+	})
+
+	t.Run("a date someone sets counts from then on", func(t *testing.T) {
+		id := create(t, &Task{DueDate: at(time.January, 31)})
+		update(t, id, done)
+		update(t, id, func(task *Task) { task.DueDate = at(time.April, 30) })
+		assert.WithinDuration(t, at(time.May, 30), update(t, id, done).DueDate, 0)
+	})
+
+	t.Run("a copy keeps the wanted day", func(t *testing.T) {
+		id := create(t, &Task{DueDate: at(time.January, 31)})
+		update(t, id, done)
+		s := db.NewSession()
+		defer s.Close()
+		duplicate := &TaskDuplicate{TaskID: id}
+		require.NoError(t, duplicate.Create(s, u))
+		require.NoError(t, s.Commit())
+		assert.WithinDuration(t, at(time.March, 31), update(t, duplicate.Task.ID, done).DueDate, 0)
+	})
 }

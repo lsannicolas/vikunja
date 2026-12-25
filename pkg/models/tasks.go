@@ -112,6 +112,10 @@ type Task struct {
 	RepeatAfter int64 `xorm:"bigint INDEX null" json:"repeat_after" valid:"range(0|9223372036854775807)" doc:"The interval in seconds this task repeats. When set, marking the task done re-opens it and bumps its reminders and due date by this amount."`
 	// Can have three possible values which will trigger when the task is marked as done: 0 = repeats after the amount specified in repeat_after, 1 = repeats all dates each months (ignoring repeat_after), 3 = repeats from the current date rather than the last set date.
 	RepeatMode TaskRepeatMode `xorm:"not null default 0" json:"repeat_mode" doc:"How the task repeats when marked done: 0 = after repeat_after seconds, 1 = monthly (ignores repeat_after), 2 = from the current date rather than the last set date."`
+	// Fork: the day of the month a monthly repeat wants where the month was too short for it, see monthRepeatKey.
+	// Each entry names the date it belongs to, so it stops counting as soon as someone sets another date.
+	// Stored as text: the task search selects DISTINCT tasks.*, which Postgres refuses for a json column.
+	RepeatMonthDays map[string]int `xorm:"text null 'repeat_month_days'" json:"-"`
 	// The task priority. Can be anything you want, it is possible to sort by this later.
 	Priority int64 `xorm:"bigint null" json:"priority"`
 	// When this task starts.
@@ -1640,8 +1644,15 @@ func (t *Task) updateSingleTaskInViews(s *xorm.Session, a web.Auth, fields []str
 	preRepeatDueDate, preRepeatStartDate, preRepeatEndDate := t.DueDate, t.StartDate, t.EndDate
 	preRepeatDescription := t.Description
 
+	// Only updateDone changes the wanted days of a monthly repeat, never the caller.
+	t.RepeatMonthDays = ot.RepeatMonthDays
+
 	// When a repeating task is marked as done, we update all deadlines and reminders and set it as undone
 	updateDoneAt := updateDone(&ot, t)
+	ot.RepeatMonthDays = t.RepeatMonthDays
+	if ot.RepeatMode == TaskRepeatModeMonth {
+		colsToUpdate = append(colsToUpdate, "repeat_month_days")
+	}
 	if updateDoneAt {
 		colsToUpdate = append(colsToUpdate, "done_at")
 	}
@@ -1930,24 +1941,49 @@ func (t *Task) moveTaskToDefaultBuckets(s *xorm.Session, a web.Auth, views []*Pr
 	return nil
 }
 
-func addOneMonthToDate(d time.Time) time.Time {
+// wallClock returns what a clock in the configured time zone shows at t, as a UTC time. Every day has 24 hours there, so
+// adding whole days to it keeps the hour when the clocks change. fromWallClock is the way back.
+func wallClock(t time.Time) time.Time {
+	t = t.In(config.GetTimeZone())
+	return time.Date(t.Year(), t.Month(), t.Day(), t.Hour(), t.Minute(), t.Second(), t.Nanosecond(), time.UTC)
+}
+
+// An hour the clock skips in spring comes out one hour off, as time.Date does it.
+func fromWallClock(t time.Time) time.Time {
+	return time.Date(t.Year(), t.Month(), t.Day(), t.Hour(), t.Minute(), t.Second(), t.Nanosecond(), config.GetTimeZone())
+}
+
+// addOneMonthToDate returns the given day of the month after d, or that month's last day when it is shorter.
+func addOneMonthToDate(d time.Time, day int) time.Time {
+	d = wallClock(d)
 	// Clamp, otherwise time.Date rolls Feb 31 into March.
-	day := d.Day()
-	if lastDay := time.Date(d.Year(), d.Month()+2, 0, 0, 0, 0, 0, time.UTC).Day(); day > lastDay {
-		day = lastDay
-	}
-	return time.Date(d.Year(), d.Month()+1, day, d.Hour(), d.Minute(), d.Second(), d.Nanosecond(), config.GetTimeZone())
+	day = min(day, time.Date(d.Year(), d.Month()+2, 0, 0, 0, 0, 0, time.UTC).Day())
+	return fromWallClock(time.Date(d.Year(), d.Month()+1, day, d.Hour(), d.Minute(), d.Second(), d.Nanosecond(), time.UTC))
 }
 
 // addRepeatIntervalToTime advances t by whole multiples of duration until
 // it is strictly after now. The previous O(n) loop made a one-second
 // interval with an ancient due_date trivial DoS (GHSA-r4fg-73rc-hhh7);
 // this computes the answer in constant time.
+// Whole days are days on the calendar of the configured time zone, any other interval is an exact number of seconds.
 func addRepeatIntervalToTime(now, t time.Time, duration time.Duration) time.Time {
 	if duration <= 0 {
 		return t
 	}
 
+	if duration%(24*time.Hour) != 0 {
+		return addExactIntervalToTime(now, t, duration)
+	}
+
+	next := addExactIntervalToTime(wallClock(now), wallClock(t), duration)
+	// In the hour that comes twice in autumn, a later time on the clock can already be over.
+	if !fromWallClock(next).After(now) {
+		next = next.Add(duration)
+	}
+	return fromWallClock(next).In(t.Location())
+}
+
+func addExactIntervalToTime(now, t time.Time, duration time.Duration) time.Time {
 	// Preserve the original contract: always advance t by at least one
 	// interval, even when t is already at or after now.
 	if !t.Before(now) {
@@ -2007,29 +2043,49 @@ func setTaskDatesDefault(oldTask, newTask *Task) {
 	newTask.Done = false
 }
 
+// monthRepeatKey names one date of a task in RepeatMonthDays.
+func monthRepeatKey(field string, date time.Time) string {
+	return field + ":" + strconv.FormatInt(date.Unix(), 10)
+}
+
 func setTaskDatesMonthRepeat(oldTask, newTask *Task) {
+	newTask.RepeatMonthDays = map[string]int{}
+	nextMonth := func(field string, date time.Time) time.Time {
+		day := wallClock(date).Day()
+		if wanted := oldTask.RepeatMonthDays[monthRepeatKey(field, date)]; wanted > day {
+			day = wanted
+			// Kept for one more round: undoing "done" puts this date back.
+			newTask.RepeatMonthDays[monthRepeatKey(field, date)] = wanted
+		}
+		next := addOneMonthToDate(date, day)
+		if wallClock(next).Day() < day {
+			newTask.RepeatMonthDays[monthRepeatKey(field, next)] = day
+		}
+		return next
+	}
+
 	if !oldTask.DueDate.IsZero() {
-		newTask.DueDate = addOneMonthToDate(oldTask.DueDate)
+		newTask.DueDate = nextMonth("due_date", oldTask.DueDate)
 	}
 
 	newTask.Reminders = oldTask.Reminders
 	if len(oldTask.Reminders) > 0 {
 		for in, r := range oldTask.Reminders {
-			newTask.Reminders[in].Reminder = addOneMonthToDate(r.Reminder)
+			newTask.Reminders[in].Reminder = nextMonth("reminder", r.Reminder)
 		}
 	}
 
 	if !oldTask.StartDate.IsZero() && !oldTask.EndDate.IsZero() {
-		diff := oldTask.EndDate.Sub(oldTask.StartDate)
-		newTask.StartDate = addOneMonthToDate(oldTask.StartDate)
-		newTask.EndDate = newTask.StartDate.Add(diff)
+		diff := wallClock(oldTask.EndDate).Sub(wallClock(oldTask.StartDate))
+		newTask.StartDate = nextMonth("start_date", oldTask.StartDate)
+		newTask.EndDate = fromWallClock(wallClock(newTask.StartDate).Add(diff))
 	} else {
 		if !oldTask.StartDate.IsZero() {
-			newTask.StartDate = addOneMonthToDate(oldTask.StartDate)
+			newTask.StartDate = nextMonth("start_date", oldTask.StartDate)
 		}
 
 		if !oldTask.EndDate.IsZero() {
-			newTask.EndDate = addOneMonthToDate(oldTask.EndDate)
+			newTask.EndDate = nextMonth("end_date", oldTask.EndDate)
 		}
 	}
 
@@ -2044,11 +2100,11 @@ func setTaskDatesFromCurrentDateRepeat(oldTask, newTask *Task) {
 	// Current time in an extra variable to base all calculations on the same time
 	now := time.Now()
 
-	repeatDuration := time.Duration(oldTask.RepeatAfter) * time.Second
+	next := addRepeatIntervalToTime(now, now, time.Duration(oldTask.RepeatAfter)*time.Second)
 
 	// assuming we'll merge the new task over the old task
 	if !oldTask.DueDate.IsZero() {
-		newTask.DueDate = now.Add(repeatDuration)
+		newTask.DueDate = next
 	}
 
 	newTask.Reminders = oldTask.Reminders
@@ -2060,9 +2116,8 @@ func setTaskDatesFromCurrentDateRepeat(oldTask, newTask *Task) {
 				first = r.Reminder
 			}
 		}
-		newFirst := now.Add(repeatDuration)
 		for in, r := range oldTask.Reminders {
-			newTask.Reminders[in].Reminder = shiftTime(r.Reminder, first, newFirst)
+			newTask.Reminders[in].Reminder = shiftTime(r.Reminder, first, next)
 		}
 	}
 
@@ -2074,15 +2129,15 @@ func setTaskDatesFromCurrentDateRepeat(oldTask, newTask *Task) {
 		// end date should keep the difference to the start date when setting
 		// them as new
 		if !oldTask.StartDate.IsZero() && !oldTask.EndDate.IsZero() {
-			newTask.StartDate = now.Add(repeatDuration)
+			newTask.StartDate = next
 			newTask.EndDate = shiftTime(oldTask.EndDate, oldTask.StartDate, newTask.StartDate)
 		} else {
 			if !oldTask.StartDate.IsZero() {
-				newTask.StartDate = now.Add(repeatDuration)
+				newTask.StartDate = next
 			}
 
 			if !oldTask.EndDate.IsZero() {
-				newTask.EndDate = now.Add(repeatDuration)
+				newTask.EndDate = next
 			}
 		}
 	} else {
