@@ -224,7 +224,7 @@ describe('task mutations', () => {
 		const input = Array.from({length: 101}, (_, index) => ({title: String(index), project_id: 1}))
 		const result = await client.getMutationCache()
 			.build(client, bulkCreateTasksMutationOptions())
-			.execute(input)
+			.execute({tasks: input})
 		expect(result.tasks[100]).toMatchObject({id: 7, title: '100'})
 		expect(result.tasks.slice(0, 100)).toEqual(Array(100).fill(null))
 		expect(result.error).toBeInstanceOf(Error)
@@ -242,7 +242,7 @@ describe('task mutations', () => {
 		})
 		await expect(client.getMutationCache()
 			.build(client, bulkCreateTasksMutationOptions())
-			.execute(Array.from({length: 101}, (_, index) => ({title: String(index), project_id: 1}))))
+			.execute({tasks: Array.from({length: 101}, (_, index) => ({title: String(index), project_id: 1}))}))
 			.rejects.toThrow('Changed identity')
 		expect(sdk.tasksBulkCreate).toHaveBeenCalledTimes(1)
 	})
@@ -538,10 +538,10 @@ describe('task mutations', () => {
 		}))
 		await client.getMutationCache()
 			.build(client, bulkCreateTasksMutationOptions())
-			.execute([
+			.execute({tasks: [
 				{title: 'a', project_id: 1},
 				{title: 'b', project_id: 1},
-			])
+			]})
 		expect(client.getQueryData<BoardData>(kanbanKeys.board(1, 2))?.buckets[1]).toMatchObject({
 			count: 2,
 			tasks: [{id: 20}, {id: 21}],

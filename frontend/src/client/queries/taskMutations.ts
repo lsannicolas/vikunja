@@ -38,6 +38,7 @@ import {
 	taskQueryKeys,
 } from './taskCache'
 import {getCachedProject, projectKeys} from './projects'
+import {CREATE_ID_HEADER} from '@/client/createIds'
 import {newerDescriptionFromError} from './taskConflict'
 import {invalidateAfterTrashChange} from './trash'
 import {colorFromHex} from '@/helpers/color/colorFromHex'
@@ -207,35 +208,42 @@ export function deleteTaskMutationOptions() {
 
 export function bulkCreateTasksMutationOptions() {
 	return contextMutationOptions({
-		mutationFn: async (input: Task[]) => {
+		// With a `sendId` the server knows the same input when it is sent again.
+		mutationFn: async ({tasks: input, sendId}: {tasks: Task[], sendId?: string}) => {
 			const context = captureClientRequestContext()
 			const tasks: (Task | null)[] = Array(input.length).fill(null)
 			let error: unknown = null
+			// The server may have made some of the tasks that are missing here.
+			let isUnanswered = false
 			const groups = new Map<number, {task: Task, index: number}[]>()
 			input.forEach((task, index) => {
 				const project = task.project_id ?? 0
 				groups.set(project, [...(groups.get(project) ?? []), {task, index}])
 			})
 			for (const [project, entries] of groups) {
-				const batches = []
-				for (let index = 0; index < entries.length; index += 100) batches.push(entries.slice(index, index + 100))
+				const batches: {first: number, batch: typeof entries}[] = []
+				for (let first = 0; first < entries.length; first += 100) batches.push({first, batch: entries.slice(first, first + 100)})
 				// The API inserts batches at the top, so submit the last batch first.
-				for (const batch of batches.reverse()) {
+				for (const {first, batch} of batches.reverse()) {
 					assertClientRequestContext(context)
 					try {
 						const {data} = await tasksBulkCreate({
 							path: {project},
+							// Counted from the top, where what failed stays when the batches below are done.
+							...(sendId && {headers: {[CREATE_ID_HEADER]: `${sendId}-${first}`}}),
 							body: {tasks: batch.map(({task}) => taskWriteBody(task))},
 						})
 						if (data.tasks?.length !== batch.length) throw translatedError('task.bulkCreateUnexpectedResponse')
 						data.tasks!.forEach((task, index) => { tasks[batch[index].index] = task })
 					} catch (cause) {
 						error ??= cause
+						const status = (cause as {status?: number} | null)?.status ?? 0
+						isUnanswered ||= status < 400 || status >= 500
 						break
 					}
 				}
 			}
-			return {tasks, error}
+			return {tasks, error, isUnanswered}
 		},
 		// The backend keeps the input order top to bottom, so insert back to front.
 		onSuccess: ({tasks}, _input, client) => [...tasks].reverse().forEach(task => {

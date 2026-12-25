@@ -1,4 +1,4 @@
-import {beforeEach, describe, expect, it, vi} from 'vitest'
+import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 import {flushPromises, shallowMount} from '@vue/test-utils'
 import {createPinia} from 'pinia'
 import {QueryClient, VueQueryPlugin} from '@tanstack/vue-query'
@@ -28,6 +28,7 @@ vi.mock('vue-i18n', async importOriginal => ({
 }))
 
 import AddTask from './AddTask.vue'
+import {forgetUnsentTasks} from '@/composables/useUnsentTasks'
 import {queryClient as appQueryClient} from '@/client/queryClient'
 
 // What was typed stays with its list, so every test takes a list of its own.
@@ -156,7 +157,7 @@ describe('AddTask', () => {
 	})
 
 	it('holds a copy in the browser until the server has the task', async () => {
-		const stored = () => Object.entries(localStorage).filter(([key]) => key.endsWith('-103')).map(([, text]) => text)
+		const stored = () => Object.entries(localStorage).filter(([key]) => key.startsWith('unsentTasks-') && key.endsWith('-103')).map(([, text]) => text)
 		let answer!: (value: unknown) => void
 		sdk.tasksBulkCreate.mockImplementation(input => new Promise(resolve => answer = () => resolve(createAll(input))))
 		const box = mountBox(103)
@@ -173,14 +174,112 @@ describe('AddTask', () => {
 		expect(stored()).toEqual([])
 	})
 
+	describe('sent again after no answer came', () => {
+		const lose = () => sdk.tasksBulkCreate.mockRejectedValueOnce(new TypeError('Failed to fetch'))
+		const requests = () => sdk.tasksBulkCreate.mock.calls.map(([{headers, body}]) => ({
+			id: headers['Idempotency-Key'],
+			titles: body.tasks.map(({title}: {title: string}) => title),
+			body: JSON.stringify(body),
+		}))
+
+		beforeEach(() => { vi.useFakeTimers({toFake: ['Date'], now: new Date('2026-12-25T10:00:00')}) })
+		afterEach(() => { vi.useRealTimers() })
+
+		async function addLost(list: number, text: string) {
+			lose()
+			const box = mountBox(list)
+			await add(box, text)
+			await flushPromises()
+			return box
+		}
+		async function enter(box: Box) {
+			await box.get('textarea').trigger('keydown', {key: 'Enter'})
+			await flushPromises()
+		}
+
+		it('is the very same request, also for a task due in some hours', async () => {
+			const box = await addLost(200, 'Buy milk in 2 hours')
+			vi.setSystemTime(new Date('2026-12-25T10:05:00'))
+			await enter(box)
+
+			const [first, again] = requests()
+			expect(first.id).toBeTruthy()
+			expect(again).toEqual(first)
+			expect(typed(box)).toBe('')
+
+			await add(box, 'Buy milk in 2 hours')
+			await flushPromises()
+			expect(requests()[2].id).not.toBe(first.id)
+		})
+
+		it('is the very same request after a reload', async () => {
+			const box = await addLost(201, 'Buy milk in 2 hours')
+			box.unmount()
+			forgetUnsentTasks()
+			vi.setSystemTime(new Date('2026-12-25T10:05:00'))
+
+			await enter(mountBox(201))
+			const [first, again] = requests()
+			expect(again).toEqual(first)
+		})
+
+		it('is another request once the lines were changed', async () => {
+			const box = await addLost(202, 'Buy milk')
+			await box.get('textarea').setValue('Buy oat milk')
+			await enter(box)
+
+			const [first, again] = requests()
+			expect(again.id).not.toBe(first.id)
+		})
+
+		it('is the same request with new lines typed below, which go in one of their own', async () => {
+			const box = await addLost(203, 'One\nTwo')
+			await box.get('textarea').setValue('One\nTwo\nThree')
+			await enter(box)
+
+			const [first, below, again] = requests()
+			expect(below.titles).toEqual(['Three'])
+			expect(below.id).not.toBe(first.id)
+			expect(again).toEqual(first)
+			expect(typed(box)).toBe('')
+		})
+
+		it('is another request when the first new line is a subtask of the last one sent', async () => {
+			const box = await addLost(204, 'One')
+			await box.get('textarea').setValue('One\n  Below one')
+			await enter(box)
+
+			expect(requests()[1].titles).toEqual(['One', 'Below one'])
+			expect(requests()[1].id).not.toBe(requests()[0].id)
+		})
+
+		it('is the same request for the part of many lines that was lost', async () => {
+			const lines = Array.from({length: 120}, (_, index) => `Task ${index}`)
+			sdk.tasksBulkCreate.mockImplementationOnce(async input => createAll(input))
+			const box = await addLost(205, lines.join('\n'))
+			await enter(box)
+
+			const [last, first, again] = requests()
+			expect(last.id).not.toBe(first.id)
+			expect(again).toEqual(first)
+			expect(typed(box)).toBe('')
+		})
+
+		it('is a new request once the server has forgotten the first', async () => {
+			const box = await addLost(206, 'Buy milk')
+			vi.setSystemTime(new Date('2026-12-25T11:00:00'))
+			await enter(box)
+
+			expect(requests()[1].id).not.toBe(requests()[0].id)
+		})
+	})
+
 	it('fills the box after a reload with what was not sent', async () => {
 		const box = mountBox(104)
 		await box.get('textarea').setValue('One\nTwo')
 
-		vi.resetModules()
-		const {useUnsentTasks} = await import('@/composables/useUnsentTasks')
-		const {setActivePinia} = await import('pinia')
-		setActivePinia(createPinia())
-		expect(useUnsentTasks(104).typed.value).toBe('One\nTwo')
+		box.unmount()
+		forgetUnsentTasks()
+		expect(typed(mountBox(104))).toBe('One\nTwo')
 	})
 })

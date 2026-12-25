@@ -78,7 +78,7 @@ import {error} from '@/message'
 import {useAuthStore} from '@/stores/auth'
 import {useConfigStore} from '@/stores/config'
 import {reportSkippedLabels, useQuickAddTask} from '@/composables/useQuickAddTask'
-import {useUnsentTasks} from '@/composables/useUnsentTasks'
+import {useUnsentTasks, type SendTry} from '@/composables/useUnsentTasks'
 
 import {useAutoHeightTextarea} from '@/composables/useAutoHeightTextarea'
 import {useDelayedLoading} from '@/composables/useDelayedLoading'
@@ -167,7 +167,7 @@ function failedLines(lines: TaskWithParent[], created: Map<number, ITask>) {
 }
 
 // Answers with the lines that are not on the server.
-async function createTasks(text: string): Promise<string> {
+async function createTasks(text: string, attempt: SendTry): Promise<string> {
 	const context = captureClientRequestContext()
 	const magicMode = authStore.settings.frontend_settings.quick_add_magic_mode
 	const lines = parseSubtasksViaIndention(text, magicMode)
@@ -206,7 +206,7 @@ async function createTasks(text: string): Promise<string> {
 	}
 
 	assertClientRequestContext(context)
-	const bulk = await createNewTasksBulk(entries.map(({title, project_id}) => ({title, project_id})))
+	const bulk = await createNewTasksBulk(entries.map(({title, project_id}) => ({title, project_id})), attempt)
 	const created = new Map<number, ITask>()
 	entries.forEach(({line}, index) => {
 		const task = bulk.tasks[index]

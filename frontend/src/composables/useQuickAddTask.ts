@@ -12,6 +12,7 @@ import {LEASE_BOARD_TITLE} from '@/client/queries/leases'
 import {ensureProjects, findProjectByExactTitle, projectsQuery} from '@/client/queries/projects'
 import {queryClient} from '@/client/queryClient'
 import {searchProjectUsers} from '@/client/queries/userSearch'
+import type {SendTry} from '@/composables/useUnsentTasks'
 import {useAuthStore} from '@/stores/auth'
 import {useConfigStore} from '@/stores/config'
 import {parseTaskText, PREFIXES} from '@/modules/quickAddMagic'
@@ -169,11 +170,15 @@ export function useQuickAddTask() {
 		}
 	}
 
-	async function createNewTasksBulk(entries: {title: string, project_id: number}[]) {
+	async function createNewTasksBulk(entries: {title: string, project_id: number}[], attempt?: SendTry) {
 		const context = captureClientRequestContext()
 		const built = await Promise.all(entries.map(entry => build(entry, context)))
 		assertClientRequestContext(context)
-		const result = await bulk.mutateAsync(built.map(item => item.task))
+		const tasks = attempt?.tasks?.length === built.length ? attempt.tasks : built.map(item => item.task)
+		if (attempt) attempt.tasks = tasks
+		const result = await bulk.mutateAsync({tasks, sendId: attempt?.id})
+		// What the server refused was not made, so the next try may turn out differently.
+		if (attempt) attempt.tasks = result.isUnanswered ? tasks.filter((_task, index) => !result.tasks[index]) : undefined
 		await runWrites(built.map((item, index) => ({item, index})), async ({item, index}) => {
 			const task = result.tasks[index]
 			if (!task) return
