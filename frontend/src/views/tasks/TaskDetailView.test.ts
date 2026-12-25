@@ -183,6 +183,23 @@ describe('TaskDetailView draft', () => {
 		expect(dueDatePicker(wrapper).props('modelValue')).toEqual(new Date('2024-01-01T10:00:00Z'))
 	})
 
+	it('brings the old date back when completing a repeating task is undone', async () => {
+		const before = serverTask(1, {repeat_after: 86400})
+		sdk.tasksRead.mockResolvedValue({data: before})
+		sdk.patchTasksRead.mockResolvedValueOnce({data: {...before, due_date: '2024-01-02T10:00:00Z'}})
+		const wrapper = await mountDetail()
+		message.success.mockClear()
+
+		await wrapper.find('.button--mark-done').trigger('click')
+		await flushPromises()
+		await message.success.mock.calls[0]![1][0].callback()
+
+		expect(sdk.patchTasksRead.mock.calls[1]![0].body).toEqual(expect.arrayContaining([
+			{op: 'add', path: '/due_date', value: '2024-01-01T10:00:00Z'},
+			{op: 'add', path: '/done', value: false},
+		]))
+	})
+
 	it('offers another try instead of a blank task when the task did not load', async () => {
 		sdk.tasksRead.mockRejectedValueOnce(new Error('Failed to fetch'))
 		const wrapper = await mountDetail()
