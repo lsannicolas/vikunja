@@ -619,6 +619,21 @@ func NewSession() *xorm.Session {
 	return s
 }
 
+// NewWriteSession is NewSession for a transaction that reads before it writes, as every save does with its permission
+// checks. SQLite refuses to turn a read into a write once another writer has committed, whatever the busy timeout, so
+// the write lock is taken first, where the timeout makes writers queue. Do not wait on anything slow while holding it.
+func NewWriteSession() *xorm.Session {
+	s := NewSession()
+	if Type() != schemas.SQLITE {
+		return s
+	}
+	// Through the transaction, not the session, whose memo would take it for a write.
+	if _, err := s.Tx().Exec("UPDATE sqlite_sequence SET seq = seq WHERE 0"); err != nil {
+		log.Warningf("Could not take the write lock at the start of a save, trying without it: %s", err)
+	}
+	return s
+}
+
 // NewAutocommitSession has no transaction: writes are durable immediately and Commit/Rollback are no-ops.
 func NewAutocommitSession() *xorm.Session {
 	s := x.NewSession()

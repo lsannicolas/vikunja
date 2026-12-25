@@ -412,7 +412,7 @@ type RefreshResult struct {
 // When the user can no longer authenticate, the session is deleted before
 // returning the error so the caller can handle cleanup (e.g. clearing cookies).
 func RefreshSession(rawRefreshToken string) (*RefreshResult, error) {
-	s := db.NewSession()
+	s := db.NewWriteSession()
 	defer s.Close()
 
 	session, err := models.GetSessionByRefreshToken(s, rawRefreshToken)

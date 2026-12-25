@@ -233,7 +233,7 @@ func runUserAction(ctx context.Context, action func(*xorm.Session, *user.User) e
 		return nil, translateDomainError(err)
 	}
 
-	s := db.NewSession()
+	s := db.NewWriteSession()
 	defer s.Close()
 	defer events.CleanupPending(s)
 

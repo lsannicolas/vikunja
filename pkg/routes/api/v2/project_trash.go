@@ -115,7 +115,7 @@ func projectsRestore(ctx context.Context, in *struct {
 	if err != nil {
 		return nil, err
 	}
-	s := db.NewSession()
+	s := db.NewWriteSession()
 	defer s.Close()
 	defer events.CleanupPending(s)
 
@@ -159,7 +159,7 @@ func projectsDeletePermanently(ctx context.Context, in *struct {
 	if err != nil {
 		return nil, err
 	}
-	s := db.NewSession()
+	s := db.NewWriteSession()
 	defer s.Close()
 	defer events.CleanupPending(s)
 
@@ -191,7 +191,7 @@ func projectsTrashEmpty(ctx context.Context, in *struct {
 	if err != nil {
 		return nil, err
 	}
-	s := db.NewSession()
+	s := db.NewWriteSession()
 	defer s.Close()
 	defer events.CleanupPending(s)
 

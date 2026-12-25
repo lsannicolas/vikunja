@@ -114,7 +114,7 @@ func tasksRestore(ctx context.Context, in *struct {
 	if err != nil {
 		return nil, err
 	}
-	s := db.NewSession()
+	s := db.NewWriteSession()
 	defer s.Close()
 	defer events.CleanupPending(s)
 
@@ -153,7 +153,7 @@ func tasksDeletePermanently(ctx context.Context, in *struct {
 	if err != nil {
 		return nil, err
 	}
-	s := db.NewSession()
+	s := db.NewWriteSession()
 	defer s.Close()
 	defer events.CleanupPending(s)
 
@@ -185,7 +185,7 @@ func tasksTrashEmpty(ctx context.Context, in *struct {
 	if err != nil {
 		return nil, err
 	}
-	s := db.NewSession()
+	s := db.NewWriteSession()
 	defer s.Close()
 	defer events.CleanupPending(s)
 
