@@ -1965,12 +1965,31 @@ func TestRepeatKeepsTheHourWhenTheClocksChange(t *testing.T) {
 		{"every six hours stays exact", at(2027, 3, 13, 22, 0), at(2027, 3, 13, 21, 0), 6 * time.Hour, at(2027, 3, 13, 21, 0).Add(6 * time.Hour)},
 		// 1:45 comes twice on 7 November. The first one is over at the second 1:30.
 		{"in the hour that comes twice", at(2027, 11, 7, 0, 30).Add(2 * time.Hour), at(2027, 11, 6, 1, 45), day, at(2027, 11, 8, 1, 45)},
+		// 2:30 does not exist on 14 March.
+		{"into the hour the clock skips", at(2027, 3, 13, 10, 0), at(2027, 3, 13, 2, 30), day, at(2027, 3, 14, 3, 30)},
+		{"just before the hour the clock skips", at(2027, 3, 14, 1, 50), at(2027, 3, 13, 2, 30), day, at(2027, 3, 14, 3, 30)},
+		{"over the skipped hour", at(2027, 3, 14, 10, 0), at(2027, 3, 13, 2, 30), day, at(2027, 3, 15, 2, 30)},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			assert.Equal(t, tt.want, addRepeatIntervalToTime(tt.now, tt.in, tt.interval))
 		})
 	}
+
+	t.Run("start and end around the skipped hour stay apart", func(t *testing.T) {
+		// Far enough ahead that today's date does not matter.
+		for _, start := range []time.Time{at(2099, 3, 7, 1, 30), at(2099, 3, 7, 2, 30)} {
+			for _, oldTask := range []*Task{
+				{RepeatAfter: 24 * 60 * 60, StartDate: start, EndDate: start.Add(time.Hour)},
+				{RepeatMode: TaskRepeatModeMonth, StartDate: start.AddDate(0, -1, 1), EndDate: start.AddDate(0, -1, 1).Add(time.Hour)},
+			} {
+				newTask := &Task{Done: true}
+				updateDone(oldTask, newTask)
+				assert.Equal(t, 8, newTask.StartDate.Day())
+				assert.True(t, newTask.EndDate.After(newTask.StartDate), "%s to %s", newTask.StartDate, newTask.EndDate)
+			}
+		}
+	})
 
 	t.Run("monthly keeps the hour of the end date too", func(t *testing.T) {
 		oldTask := &Task{RepeatMode: TaskRepeatModeMonth, StartDate: at(2027, 2, 12, 9, 0), EndDate: at(2027, 2, 16, 17, 0)}
@@ -2021,9 +2040,10 @@ func TestMonthlyRepeatKeepsTheWantedDay(t *testing.T) {
 			Reminders: []*TaskReminder{{Reminder: at(time.January, 29)}},
 		})
 		for _, want := range [][3]time.Time{
-			{at(time.February, 28), at(time.February, 28), at(time.February, 28)},
+			// The reminder stays two days before the due date.
+			{at(time.February, 28), at(time.February, 28), at(time.February, 26)},
 			{at(time.March, 31), at(time.March, 30), at(time.March, 29)},
-			{at(time.April, 30), at(time.April, 30), at(time.April, 29)},
+			{at(time.April, 30), at(time.April, 30), at(time.April, 28)},
 			{at(time.May, 31), at(time.May, 30), at(time.May, 29)},
 		} {
 			// Any other edit in between leaves the wanted day alone.
@@ -2056,6 +2076,77 @@ func TestMonthlyRepeatKeepsTheWantedDay(t *testing.T) {
 		update(t, id, done)
 		update(t, id, func(task *Task) { task.DueDate = at(time.April, 30) })
 		assert.WithinDuration(t, at(time.May, 30), update(t, id, done).DueDate, 0)
+	})
+
+	t.Run("another hour on the short month's date keeps the wanted day", func(t *testing.T) {
+		id := create(t, &Task{DueDate: at(time.January, 31)})
+		update(t, id, done)
+		update(t, id, func(task *Task) { task.DueDate = at(time.February, 28).Add(9 * time.Hour) })
+		assert.WithinDuration(t, at(time.March, 31).Add(9*time.Hour), update(t, id, done).DueDate, 0)
+	})
+
+	t.Run("another repeat mode forgets the wanted day", func(t *testing.T) {
+		for _, fields := range [][]string{nil, {"repeat_mode", "repeat_after"}} {
+			id := create(t, &Task{DueDate: at(time.January, 31)})
+			update(t, id, done)
+			task := update(t, id, func(task *Task) { task.RepeatMode, task.RepeatAfter = TaskRepeatModeDefault, 24*60*60 }, fields...)
+			assert.Empty(t, task.RepeatMonthDays)
+			update(t, id, func(task *Task) { task.RepeatMode, task.RepeatAfter = TaskRepeatModeMonth, 0 }, fields...)
+			assert.WithinDuration(t, at(time.March, 28), update(t, id, done).DueDate, 0)
+		}
+	})
+
+	t.Run("reminders keep their distance to the due date", func(t *testing.T) {
+		id := create(t, &Task{
+			DueDate: at(time.January, 31),
+			Reminders: []*TaskReminder{
+				{Reminder: at(time.January, 29)},
+				{Reminder: at(time.January, 30)},
+				{Reminder: at(time.January, 30).Add(9 * time.Hour)},
+			},
+		})
+		for _, due := range []time.Time{at(time.February, 28), at(time.March, 31), at(time.April, 30)} {
+			task := update(t, id, done)
+			assert.WithinDuration(t, due, task.DueDate, 0)
+			require.Len(t, task.Reminders, 3)
+			assert.WithinDuration(t, due.AddDate(0, 0, -2), task.Reminders[0].Reminder, 0)
+			assert.WithinDuration(t, due.AddDate(0, 0, -1), task.Reminders[1].Reminder, 0)
+			assert.WithinDuration(t, due.AddDate(0, 0, -1).Add(9*time.Hour), task.Reminders[2].Reminder, 0)
+		}
+	})
+
+	t.Run("reminders without a due date keep their own days", func(t *testing.T) {
+		// All three fall on 28 February, two of them because it is short.
+		id := create(t, &Task{Reminders: []*TaskReminder{
+			{Reminder: at(time.January, 28)},
+			{Reminder: at(time.January, 30).Add(time.Hour)},
+			{Reminder: at(time.January, 31).Add(2 * time.Hour)},
+		}})
+		require.Len(t, update(t, id, done).Reminders, 3)
+		task := update(t, id, done)
+		require.Len(t, task.Reminders, 3)
+		assert.WithinDuration(t, at(time.March, 28), task.Reminders[0].Reminder, 0)
+		assert.WithinDuration(t, at(time.March, 30).Add(time.Hour), task.Reminders[1].Reminder, 0)
+		assert.WithinDuration(t, at(time.March, 31).Add(2*time.Hour), task.Reminders[2].Reminder, 0)
+	})
+
+	t.Run("one reminder without a due date can get another hour", func(t *testing.T) {
+		id := create(t, &Task{Reminders: []*TaskReminder{{Reminder: at(time.January, 31)}}})
+		update(t, id, done)
+		update(t, id, func(task *Task) { task.Reminders[0].Reminder = at(time.February, 28).Add(time.Hour) })
+		assert.WithinDuration(t, at(time.March, 31).Add(time.Hour), update(t, id, done).Reminders[0].Reminder, 0)
+	})
+
+	t.Run("dragged to the done bucket", func(t *testing.T) {
+		id := create(t, &Task{DueDate: at(time.January, 31)})
+		for _, want := range []time.Time{at(time.February, 28), at(time.March, 31)} {
+			s := db.NewSession()
+			tb := &TaskBucket{TaskID: id, BucketID: 3, ProjectViewID: 4, ProjectID: 1}
+			require.NoError(t, tb.Update(s, u))
+			require.NoError(t, s.Commit())
+			s.Close()
+			assert.WithinDuration(t, want, tb.Task.DueDate, 0)
+		}
 	})
 
 	t.Run("a copy keeps the wanted day", func(t *testing.T) {

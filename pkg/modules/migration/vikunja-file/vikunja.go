@@ -587,6 +587,7 @@ func addDetailsToProject(l *models.ProjectWithTasksAndBuckets, storedFiles map[i
 	}
 
 	for _, t := range l.Tasks {
+		t.RepeatMonthDays = t.ExportRepeatMonthDays
 		for _, label := range t.Labels {
 			label.ID = 0
 		}

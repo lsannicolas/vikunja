@@ -329,7 +329,8 @@ func exportProjectsAndTasks(s *xorm.Session, u *user.User, wr *zip.Writer) (task
 	taskMap := make(map[int64]*TaskWithComments, len(tasks))
 	for _, t := range tasks {
 		taskMap[t.ID] = &TaskWithComments{
-			Task: *t,
+			Task:                  *t,
+			ExportRepeatMonthDays: t.RepeatMonthDays,
 		}
 		if _, exists := projectsMap[t.ProjectID]; !exists {
 			log.Debugf("[User Data Export] Project %d does not exist for task %d, omitting", t.ProjectID, t.ID)

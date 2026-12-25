@@ -25,7 +25,9 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	"code.vikunja.io/api/pkg/config"
 	"code.vikunja.io/api/pkg/db"
 	"code.vikunja.io/api/pkg/files"
 	"code.vikunja.io/api/pkg/models"
@@ -63,6 +65,17 @@ func TestExportImportRoundTripRelations(t *testing.T) {
 	require.NoError(t, child.Create(s, exporter))
 	big := &models.Task{Title: "roundtrip big", ProjectID: second.ID, Description: description}
 	require.NoError(t, big.Create(s, exporter))
+
+	// 31 January, ticked off once: 28 February, and the 31st again in March.
+	monthly := &models.Task{
+		Title:      "roundtrip monthly",
+		ProjectID:  first.ID,
+		DueDate:    time.Date(2027, time.January, 31, 9, 0, 0, 0, config.GetTimeZone()),
+		RepeatMode: models.TaskRepeatModeMonth,
+	}
+	require.NoError(t, monthly.Create(s, exporter))
+	monthly.Done = true
+	require.NoError(t, monthly.Update(s, exporter))
 
 	require.NoError(t, (&models.TaskRelation{TaskID: parent.ID, OtherTaskID: child.ID, RelationKind: models.RelationKindSubtask}).Create(s, exporter))
 	for _, other := range []*models.Task{parent, child} {
@@ -139,5 +152,13 @@ func TestExportImportRoundTripRelations(t *testing.T) {
 		assertRelation(parent.Title, big.Title, models.RelationKindRelated)
 		assertRelation(child.Title, big.Title, models.RelationKindRelated)
 		assertRelation(big.Title, parent.Title, models.RelationKindRelated)
+
+		importedMonthly := &models.Task{}
+		has, err := s.Where("title = ? AND created_by_id = ?", monthly.Title, importer.ID).Get(importedMonthly)
+		require.NoError(t, err)
+		require.True(t, has)
+		importedMonthly.Done = true
+		require.NoError(t, importedMonthly.Update(s, importer))
+		assert.WithinDuration(t, time.Date(2027, time.March, 31, 9, 0, 0, 0, config.GetTimeZone()), importedMonthly.DueDate, 0)
 	})
 }
