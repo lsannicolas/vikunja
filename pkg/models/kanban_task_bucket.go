@@ -195,6 +195,7 @@ func updateTaskBucket(s *xorm.Session, a web.Auth, b *TaskBucket) (err error) {
 				"start_date",
 				"end_date",
 				"done_at",
+				"repeat_month_days",
 			).
 			Update(task)
 		if err != nil {

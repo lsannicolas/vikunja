@@ -1,3 +1,4 @@
+# Upstream only: skipped in this fork, whose own checks are in fork-checks.yml.
 name: Auto-label new issues and PRs
 
 on:
@@ -17,6 +18,7 @@ concurrency:
 
 jobs:
   classify:
+    if: github.repository == 'go-vikunja/vikunja'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout (for prompt template)

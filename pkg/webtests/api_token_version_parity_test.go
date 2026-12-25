@@ -147,6 +147,20 @@ func TestAPITokenPermissionVersionParity(t *testing.T) {
 					continue
 				}
 				got := authorized(group, perm)
+				// Fork: a leases permission covers several routes by design. TestAPITokenMethodMatching names the v1 ones,
+				// and v2 may not open anything else.
+				if group == "leases" {
+					v1 := map[string]bool{}
+					for _, r := range got {
+						if strings.HasPrefix(r.Path, "/api/v1/") {
+							v1[pathShape(r.Path)] = true
+						}
+					}
+					for _, r := range got {
+						assert.Truef(t, v1[pathShape(r.Path)], "%s.%s authorizes %s %s without a v1 route", group, perm, r.Method, r.Path)
+					}
+					continue
+				}
 				perVersion := map[bool]int{}
 				for _, r := range got {
 					perVersion[strings.HasPrefix(r.Path, "/api/v2/")]++

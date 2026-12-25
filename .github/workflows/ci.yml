@@ -1,3 +1,4 @@
+# Upstream only: skipped in this fork, whose own checks are in fork-checks.yml.
 name: ci
 
 env:
@@ -22,13 +23,14 @@ concurrency:
 
 jobs:
   test:
+    if: github.repository == 'go-vikunja/vikunja'
     name: Test
     uses: ./.github/workflows/test.yml
     secrets: inherit
 
   release:
     name: Release
-    if: ${{ github.ref_type == 'tag' || github.ref_name == 'main' }}
+    if: ${{ github.repository == 'go-vikunja/vikunja' && (github.ref_type == 'tag' || github.ref_name == 'main') }}
     uses: ./.github/workflows/release.yml
     # Called workflows can only narrow these, never widen them.
     permissions:

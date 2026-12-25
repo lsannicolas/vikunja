@@ -461,6 +461,84 @@ func TestWaiterWakesOnMergeByDefaultAndReviewWhenOptedIn(t *testing.T) {
 	assert.Equal(t, "abcdef1234567890", ready[0].WakeSHA)
 }
 
+// What the waiter asked for decides, not the event that came last (SL-180).
+func TestReviewWaiterWakesInEitherOrderOfEvents(t *testing.T) {
+	review := &LeaseReleaseOptions{State: LeaseStateReview}
+	release := &LeaseReleaseOptions{State: LeaseStateReleased}
+	tests := []struct {
+		name          string
+		first, second func(t *testing.T, lease, other *Lease, session *AgentSession)
+	}{
+		{
+			name: "review, then release",
+			first: func(t *testing.T, lease, _ *Lease, session *AgentSession) {
+				require.NoError(t, EndAgentSession(t.Context(), leaseUser, session.ID, false))
+				require.NoError(t, ReleaseLeaseWithOptions(t.Context(), leaseUser, lease.ID, review))
+			},
+			second: func(t *testing.T, _, other *Lease, _ *AgentSession) {
+				require.NoError(t, ReleaseLeaseWithOptions(t.Context(), leaseUser, other.ID, release))
+			},
+		},
+		{
+			name: "release, then review",
+			first: func(t *testing.T, _, other *Lease, session *AgentSession) {
+				require.NoError(t, EndAgentSession(t.Context(), leaseUser, session.ID, false))
+				require.NoError(t, ReleaseLeaseWithOptions(t.Context(), leaseUser, other.ID, release))
+			},
+			second: func(t *testing.T, lease, _ *Lease, _ *AgentSession) {
+				require.NoError(t, ReleaseLeaseWithOptions(t.Context(), leaseUser, lease.ID, review))
+			},
+		},
+		{
+			name: "review, then the end of a session",
+			first: func(t *testing.T, lease, other *Lease, _ *AgentSession) {
+				require.NoError(t, ReleaseLeaseWithOptions(t.Context(), leaseUser, lease.ID, review))
+				require.NoError(t, ReleaseLeaseWithOptions(t.Context(), leaseUser, other.ID, release))
+			},
+			second: func(t *testing.T, _, _ *Lease, session *AgentSession) {
+				require.NoError(t, EndAgentSession(t.Context(), leaseUser, session.ID, false))
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			db.LoadAndAssertFixtures(t)
+			ctx := t.Context()
+			lease, err := acquire(t, "one", "nexus")
+			require.NoError(t, err)
+			other, err := acquire(t, "two", "ui-kit")
+			require.NoError(t, err)
+			session, err := StartAgentSession(ctx, leaseUser, &AgentSessionRequest{Holder: "T3 three", Title: "Three", Repo: "dumbpad", ThreadID: "three"})
+			require.NoError(t, err)
+			for _, wakeOn := range []string{WakeOnReview, WakeOnMerge} {
+				_, err = AddLeaseWaiter(ctx, leaseUser, &LeaseRequest{
+					Holder: "T3 " + wakeOn,
+					Title:  wakeOn,
+					Repos:  []string{"nexus", "ui-kit", "dumbpad"},
+					WakeOn: wakeOn,
+				})
+				require.NoError(t, err)
+			}
+			ready := func() (titles []string) {
+				waiters, err := ListLeaseWaiters(ctx, leaseUser, WaiterStateReadyToWake, "", "")
+				require.NoError(t, err)
+				for _, w := range waiters {
+					titles = append(titles, w.Title)
+				}
+				return titles
+			}
+
+			tt.first(t, lease, other, session)
+			assert.Empty(t, ready(), "one of them is still in the way")
+			tt.second(t, lease, other, session)
+			assert.Equal(t, []string{WakeOnReview}, ready(), "the other one waits for the merge")
+
+			require.NoError(t, ReleaseLeaseWithOptions(ctx, leaseUser, lease.ID, release))
+			assert.ElementsMatch(t, []string{WakeOnReview, WakeOnMerge}, ready())
+		})
+	}
+}
+
 // The blocker can end between an agent's 409 and its park. No later release would wake that waiter.
 func TestWaiterParkedAfterItsBlockerEndedIsReady(t *testing.T) {
 	db.LoadAndAssertFixtures(t)

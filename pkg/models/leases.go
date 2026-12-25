@@ -958,14 +958,15 @@ func (w *LeaseWaiter) ownWork(threadID string) bool {
 }
 
 // hasActiveBlockerForWaiter reports whether another thread's active lease or session still overlaps the waiter's scope.
-func hasActiveBlockerForWaiter(s *xorm.Session, w *LeaseWaiter, ignoreReviewLeases bool) (bool, error) {
+// Work in review only blocks a waiter that waits for the merge, whatever event made the caller ask.
+func hasActiveBlockerForWaiter(s *xorm.Session, w *LeaseWaiter) (bool, error) {
 	wPaths := normalizedOrWildcard(w.Paths)
 	held, err := currentRepoLeases(s)
 	if err != nil {
 		return false, err
 	}
 	for _, l := range held {
-		if (ignoreReviewLeases && l.State == LeaseStateReview) || w.ownWork(l.ThreadID) {
+		if (w.WakeOn == WakeOnReview && l.State == LeaseStateReview) || w.ownWork(l.ThreadID) {
 			continue
 		}
 		if reposIntersect(w.Repos, l.Repos) && PathsOverlap(wPaths, normalizedOrWildcard(l.Paths)) {
@@ -1029,7 +1030,7 @@ func readyIfUnblocked(s *xorm.Session, w *LeaseWaiter, at time.Time) error {
 			reason, branch, prURL = sess.State, sess.Branch, sess.PRURL
 		}
 	default:
-		blocked, err := hasActiveBlockerForWaiter(s, w, onReview)
+		blocked, err := hasActiveBlockerForWaiter(s, w)
 		if err != nil || blocked {
 			return err
 		}
@@ -1059,7 +1060,7 @@ func wakeWaitersForLease(s *xorm.Session, l *Lease, eventKind, branch, prURL, me
 			matched = true
 		} else if w.BlockedByLeaseID == 0 && w.BlockedBySessionID == 0 &&
 			reposIntersect(w.Repos, l.Repos) && PathsOverlap(w.Paths, lPaths) {
-			blocked, err := hasActiveBlockerForWaiter(s, w, eventKind == LeaseStateReview)
+			blocked, err := hasActiveBlockerForWaiter(s, w)
 			if err != nil {
 				return err
 			}
@@ -1093,7 +1094,7 @@ func wakeWaitersForSession(s *xorm.Session, sess *AgentSession, eventKind, branc
 			matched = true
 		} else if w.BlockedByLeaseID == 0 && w.BlockedBySessionID == 0 &&
 			slices.Contains(w.Repos, sess.Repo) && PathsOverlap(w.Paths, sPaths) {
-			blocked, err := hasActiveBlockerForWaiter(s, w, false)
+			blocked, err := hasActiveBlockerForWaiter(s, w)
 			if err != nil {
 				return err
 			}
@@ -1118,7 +1119,7 @@ func wakeUnblockedWaitersForRepos(s *xorm.Session, ownerID int64, repos []string
 		if w.BlockedByLeaseID != 0 || w.BlockedBySessionID != 0 || !reposIntersect(w.Repos, repos) {
 			continue
 		}
-		blocked, err := hasActiveBlockerForWaiter(s, w, false)
+		blocked, err := hasActiveBlockerForWaiter(s, w)
 		if err != nil {
 			return err
 		}

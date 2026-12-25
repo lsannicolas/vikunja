@@ -57,7 +57,8 @@ Token permissions (group `leases`): `read_all`, `create`, `renew`, `progress`, `
   return `409` with the holder's `paths`, `branch`, and `thread_id`. `PATCH /leases/{id}` lets a holder narrow its
   scope live, waking any waiter whose paths are no longer blocked.
 - Waiters default to `wake_on: "merge"` (waking when their blocker releases, ends, or lapses—or on `scope_narrowed`).
-  Setting `wake_on: "review"` wakes as soon as the blocker enters Review. Waiters transition atomically from `waiting`
+  Setting `wake_on: "review"` wakes as soon as the blocker enters Review. With several blockers it wakes once each one
+  is in Review or gone, whichever comes last. Waiters transition atomically from `waiting`
   to `ready_to_wake` (carrying `wake_reason`, `wake_branch`, `wake_pr_url`, `wake_sha`), and T3 clients mark them
   `notified` via `POST /leases/waiters/{id}/notified` after waking the peer thread.
 - A waiter parked after its blocker already ended (or, with `wake_on: "review"`, already entered Review) is
