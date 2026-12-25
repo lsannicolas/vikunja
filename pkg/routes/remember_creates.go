@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
@@ -91,7 +92,8 @@ func rememberCreates() echo.MiddlewareFunc {
 		return func(c *echo.Context) error {
 			req := c.Request()
 			id := req.Header.Get(createIDHeader)
-			if req.Method != http.MethodPost || id == "" || !auth.HasAuthInContext(c) {
+			// An answer with a new token in it is a secret, so it is not kept.
+			if req.Method != http.MethodPost || id == "" || !auth.HasAuthInContext(c) || strings.Contains(req.URL.Path, "/token") {
 				return next(c)
 			}
 			person, err := auth.GetAuthFromClaims(c)

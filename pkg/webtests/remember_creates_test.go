@@ -79,6 +79,13 @@ func TestRememberCreates(t *testing.T) {
 		}
 		assert.Equal(t, int64(6), labels("apart"))
 	})
+	t.Run("a new token is never kept, so asking again makes another", func(t *testing.T) {
+		body := `{"title":"kept nowhere","permissions":{"tasks":["read_all"]},"expires_at":"2099-01-01T00:00:00Z"}`
+		first, again := create(token, "f", "/api/v2/tokens", body), create(token, "f", "/api/v2/tokens", body)
+		require.Equal(t, http.StatusCreated, first.Code, first.Body.String())
+		require.Equal(t, http.StatusCreated, again.Code, again.Body.String())
+		assert.NotEqual(t, first.Body.String(), again.Body.String())
+	})
 	t.Run("a refused create is tried anew", func(t *testing.T) {
 		for range 2 {
 			assert.Equal(t, http.StatusNotFound, create(token, "e", "/api/v2/projects/99999/tasks", `{"title":"nowhere"}`).Code)
