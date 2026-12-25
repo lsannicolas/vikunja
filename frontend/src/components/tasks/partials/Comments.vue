@@ -237,7 +237,7 @@ import type {Task as ITask} from '@/client/generated'
 import {generateAttachmentUrl} from '@/helpers/attachments'
 import {useUploadAttachmentsMutation} from '@/client/queries/attachments'
 import {formatDateLong, formatDisplayDate} from '@/helpers/time/formatDate'
-import {clearEditorDraft} from '@/helpers/editorDraftStorage'
+import {clearEditorDraft, loadEditorDraft, saveEditorDraft} from '@/helpers/editorDraftStorage'
 import {saveInTurn, textOnItsWay} from '@/helpers/saveInTurn'
 import {getDisplayName} from '@/helpers/user'
 import {useConfigStore} from '@/stores/config'
@@ -442,6 +442,7 @@ async function addComment() {
 
 function changeComment(comment: CommentResponse, text: string) {
 	commentDrafts.value[comment.id] = text
+	if (saved.value === comment.id) saved.value = null
 	cancelDelayedSave(comment.id)
 	delayedSaves.set(comment.id, setTimeout(() => saveComment(props.taskId, comment.id, text), 5000))
 }
@@ -456,6 +457,8 @@ function discardComment({id, comment}: CommentResponse) {
 		clearEditorDraft(storageKey, comment)
 	} else {
 		commentDrafts.value[id] = onItsWay
+		// That save can still fail.
+		if (loadEditorDraft(storageKey) === null) saveEditorDraft(storageKey, onItsWay)
 	}
 }
 
@@ -490,12 +493,13 @@ async function saveComment(taskId: number, id: number, text: string) {
 	saving.value = id
 	const storageKey = commentDraftKey(taskId, id)
 	try {
-		await saveInTurn(storageKey, text, async () => {
-			await updateMutation.mutateAsync({taskId, id, comment: text})
+		await saveInTurn(storageKey, text, async signal => {
+			await updateMutation.mutateAsync({taskId, id, comment: text, signal})
 			clearEditorDraft(storageKey, text)
 			if (props.taskId === taskId && commentDrafts.value[id] === text) delete commentDrafts.value[id]
 		})
-		if (props.taskId !== taskId) return
+		// Not while newer words are waiting for their own save.
+		if (props.taskId !== taskId || commentDrafts.value[id] !== undefined) return
 		saved.value = id
 		clearTimeout(savedTimeout)
 		savedTimeout = setTimeout(() => { saved.value = null }, 2000)

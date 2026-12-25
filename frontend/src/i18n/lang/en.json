@@ -915,6 +915,7 @@
     "doit": "Do it!",
     "saving": "Saving…",
     "saved": "Saved!",
+    "saveNotAnswered": "The server did not answer, so your text may not be saved yet. It is kept here. Try again in a moment.",
     "default": "Default",
     "close": "Close",
     "download": "Download",

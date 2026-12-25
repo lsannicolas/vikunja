@@ -5,7 +5,7 @@ import {QueryClient, VueQueryPlugin} from '@tanstack/vue-query'
 
 const sdk = vi.hoisted(() => ({patchTasksRead: vi.fn()}))
 vi.mock('@/client/generated', () => sdk)
-vi.mock('@/message', () => ({error: vi.fn(), success: vi.fn()}))
+vi.mock('@/message', () => ({error: vi.fn(), success: vi.fn(), translatedError: (key: string) => new Error(key)}))
 vi.mock('vue-router', async importOriginal => ({
 	...(await importOriginal<typeof import('vue-router')>()),
 	onBeforeRouteLeave: vi.fn(),
@@ -161,5 +161,70 @@ describe('Description saves', () => {
 		answer({data: {id: 5, description: '<p>first</p>'}})
 		await vi.advanceTimersByTimeAsync(6000)
 		expect(sent()).toEqual(['<p>first</p>'])
+	})
+
+	it('keeps the text Escape went back to until its save has worked', async () => {
+		const answers: {resolve: (value: unknown) => void, reject: (cause: Error) => void}[] = []
+		sdk.patchTasksRead.mockImplementation(() => new Promise((resolve, reject) => answers.push({resolve, reject})))
+		const {wrapper, editor} = mountDescription()
+		type(editor, '<p>first</p>')
+		editor.vm.$emit('save')
+		await vi.advanceTimersByTimeAsync(10)
+		type(editor, '<p>thrown away</p>')
+		// The editor takes the draft of the edit back before it reports Escape.
+		localStorage.removeItem(DRAFT)
+		editor.vm.$emit('discard')
+		answers[0].reject(new Error('Failed to fetch'))
+		await vi.advanceTimersByTimeAsync(10)
+		expect(localStorage.getItem(DRAFT)).toBe('<p>first</p>')
+
+		wrapper.unmount()
+		await vi.advanceTimersByTimeAsync(10)
+		answers[1].resolve({data: {id: 5, description: '<p>first</p>'}})
+		await vi.advanceTimersByTimeAsync(10)
+		expect(sent()).toEqual(['<p>first</p>', '<p>first</p>'])
+		expect(localStorage.getItem(DRAFT)).toBeNull()
+	})
+
+	it('says saved only while the saved text is the one on the screen', async () => {
+		let answer!: (value: unknown) => void
+		sdk.patchTasksRead.mockImplementation(() => new Promise(resolve => answer = resolve))
+		const {wrapper, editor} = mountDescription()
+		const says = () => wrapper.get('[role=status]').text()
+		type(editor, '<p>first</p>')
+		editor.vm.$emit('save')
+		await vi.advanceTimersByTimeAsync(10)
+		type(editor, '<p>first and more</p>')
+		answer({data: {id: 5, description: '<p>first</p>'}})
+		await vi.advanceTimersByTimeAsync(600)
+		expect(says()).toBe('')
+
+		editor.vm.$emit('save')
+		await vi.advanceTimersByTimeAsync(10)
+		answer({data: {id: 5, description: '<p>first and more</p>'}})
+		await vi.advanceTimersByTimeAsync(600)
+		expect(says()).toBe('misc.saved')
+		type(editor, '<p>first and even more</p>')
+		await vi.advanceTimersByTimeAsync(10)
+		expect(says()).toBe('')
+		// The save on leaving must not stay on its way for the next test.
+		editor.vm.$emit('discard')
+	})
+
+	it('sends the newest text when the save before it is not answered within a minute', async () => {
+		sdk.patchTasksRead.mockImplementationOnce(() => new Promise(() => {}))
+		sdk.patchTasksRead.mockResolvedValue({data: {id: 5, description: '<p>second</p>'}})
+		const {editor} = mountDescription()
+		type(editor, '<p>first</p>')
+		editor.vm.$emit('save')
+		type(editor, '<p>second</p>')
+		editor.vm.$emit('save')
+		await vi.advanceTimersByTimeAsync(59_000)
+		expect(sent()).toEqual(['<p>first</p>'])
+
+		await vi.advanceTimersByTimeAsync(2000)
+		expect(sdk.patchTasksRead.mock.calls[0]![0].signal.aborted).toBe(true)
+		expect(sent()).toEqual(['<p>first</p>', '<p>second</p>'])
+		expect(localStorage.getItem(DRAFT)).toBeNull()
 	})
 })

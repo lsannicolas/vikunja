@@ -44,7 +44,7 @@ async function mountComments() {
 			plugins: [createPinia(), [VueQueryPlugin, {queryClient: new QueryClient()}]],
 			mocks: {$t: (key: string) => key},
 			directives: {tooltip: {}},
-			stubs: {Icon: true, XButton: true, Modal: true},
+			stubs: {Icon: true, XButton: true, Modal: true, CustomTransition: {template: '<div><slot/></div>'}},
 		},
 	})
 	await flushPromises()
@@ -153,6 +153,50 @@ describe('Comments', () => {
 		wrapper.unmount()
 		await flushPromises()
 		expect(localStorage.getItem(draft)).toBeNull()
+	})
+
+	it('keeps the text Escape went back to until its save has worked', async () => {
+		let fail!: (cause: Error) => void
+		sdk.taskCommentsUpdate.mockReturnValueOnce(new Promise((_, reject) => fail = reject))
+		const {wrapper, editors} = await mountComments()
+		const draft = `editorDraft-${editors()[0].props('storageKey')}`
+		editors()[0].vm.$emit('update:modelValue', 'one more')
+		editors()[0].vm.$emit('save')
+		editors()[0].vm.$emit('update:modelValue', 'thrown away')
+		editors()[0].vm.$emit('discard')
+		await flushPromises()
+		expect(editors()[0].props('modelValue')).toBe('one more')
+		fail(new Error('Failed to fetch'))
+		await flushPromises()
+		expect(localStorage.getItem(draft)).toBe('one more')
+
+		wrapper.unmount()
+		await flushPromises()
+		expect(saves()).toEqual([[1, 'one more'], [1, 'one more']])
+		expect(localStorage.getItem(draft)).toBeNull()
+	})
+
+	it('says saved only while the saved text is the one on the screen', async () => {
+		let answer!: (value: unknown) => void
+		sdk.taskCommentsUpdate.mockImplementation(() => new Promise(resolve => answer = resolve))
+		const {wrapper, editors} = await mountComments()
+		editors()[0].vm.$emit('update:modelValue', 'one more')
+		editors()[0].vm.$emit('save')
+		await flushPromises()
+		editors()[0].vm.$emit('update:modelValue', 'one and more')
+		answer({data: {id: 1, comment: 'one more'}})
+		await flushPromises()
+		expect(wrapper.text()).not.toContain('misc.saved')
+
+		editors()[0].vm.$emit('save')
+		await flushPromises()
+		answer({data: {id: 1, comment: 'one and more'}})
+		await flushPromises()
+		expect(wrapper.text()).toContain('misc.saved')
+		editors()[0].vm.$emit('update:modelValue', 'one and even more')
+		await flushPromises()
+		expect(wrapper.text()).not.toContain('misc.saved')
+		editors()[0].vm.$emit('discard')
 	})
 
 	it('forgets the draft of a posted comment, not what was typed since', async () => {

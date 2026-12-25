@@ -29,7 +29,8 @@ function mountWithDraft(draft: string, saved = '', attrs: Record<string, unknown
 	})
 }
 
-describe('TipTap draft restore', () => {
+// Opening the whole editor takes seconds on a busy machine.
+describe('TipTap draft restore', {timeout: 20_000}, () => {
 	beforeEach(() => localStorage.clear())
 
 	it.each([

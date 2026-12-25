@@ -380,7 +380,9 @@
 
 					<!-- Description -->
 					<div class="details content description">
+						<!-- One per task: going straight to another one saves this text first. -->
 						<Description
+							:key="task.id"
 							:model-value="task"
 							:can-write="canWrite"
 						/>
@@ -461,6 +463,7 @@
 
 					<!-- Comments -->
 					<Comments
+						:key="taskId"
 						:can-write="canWrite"
 						:task-id="taskId"
 						:project-id="task.project_id"

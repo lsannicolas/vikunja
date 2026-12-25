@@ -1,17 +1,25 @@
+import {translatedError} from '@/message'
+
+type Send = (signal: AbortSignal) => Promise<void>
+
 interface Turn {
 	newest: string
-	next?: () => Promise<void>
+	next?: Send
 	done: Promise<void>
 }
+
+// A connection can hang without ever failing. What was typed since must not wait for it.
+const ANSWER_LIMIT = 60_000
 
 // Shared by all pages: one that is opened again waits for the save its last visit left behind.
 const turns = new Map<string, Turn>()
 
 /**
  * Sends one version of a text at a time, so an older one can never arrive last. What comes in
- * during a save waits for it, and only the newest of that is sent. Fails when the last one fails.
+ * during a save waits for it, and only the newest of that is sent. Fails when the last one fails,
+ * also when it is not answered within a minute.
  */
-export function saveInTurn(key: string, text: string, send: () => Promise<void>): Promise<void> {
+export function saveInTurn(key: string, text: string, send: Send): Promise<void> {
 	const running = turns.get(key)
 	if (running) {
 		if (running.newest !== text) {
@@ -38,12 +46,28 @@ async function run(key: string, turn: Turn) {
 			const send = turn.next
 			turn.next = undefined
 			try {
-				await send()
+				await answered(send)
 			} catch (error) {
 				if (!turn.next) throw error
 			}
 		}
 	} finally {
 		turns.delete(key)
+	}
+}
+
+async function answered(send: Send) {
+	const request = new AbortController()
+	let limit: ReturnType<typeof setTimeout> | undefined
+	try {
+		await Promise.race([send(request.signal), new Promise<never>((_, reject) => {
+			limit = setTimeout(() => {
+				const cause = translatedError('misc.saveNotAnswered')
+				request.abort(cause)
+				reject(cause)
+			}, ANSWER_LIMIT)
+		})])
+	} finally {
+		clearTimeout(limit)
 	}
 }

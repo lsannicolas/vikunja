@@ -86,9 +86,10 @@ function taskPatchBody(task: Task): JsonPatchOp[] {
 	return Object.entries(taskWriteBody(task)).map(([field, value]) => ({op: 'add', path: `/${field}`, value}))
 }
 
-async function patchTask(id: number, changes: Task): Promise<Task> {
+async function patchTask(id: number, changes: Task, signal?: AbortSignal): Promise<Task> {
 	const {data, error, response} = await patchTasksRead({
 		path: {task: id},
+		signal,
 		body: taskPatchBody(changes),
 		throwOnError: false,
 	})
@@ -173,7 +174,7 @@ export function createTaskMutationOptions() {
 export function updateTaskMutationOptions(optimistic = false) {
 	return contextMutationOptions({
 		// Pass only what the person changed: every other field in here overwrites what an agent or another tab saved.
-		mutationFn: (task: Task & Required<Pick<Task, 'id'>>) => patchTask(task.id, task),
+		mutationFn: ({signal, ...task}: Task & Required<Pick<Task, 'id'>> & {signal?: AbortSignal}) => patchTask(task.id, task, signal),
 		optimistic: optimistic ? {
 			queryKeys: ({id}, client) => taskQueryKeys(client, id),
 			update: (task, client) => replaceTaskEverywhere(client, task),

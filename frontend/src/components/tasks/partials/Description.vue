@@ -59,7 +59,7 @@ import {useI18n} from 'vue-i18n'
 import CustomTransition from '@/components/misc/CustomTransition.vue'
 import Editor from '@/components/input/AsyncEditor'
 
-import { clearEditorDraft } from '@/helpers/editorDraftStorage'
+import {clearEditorDraft, loadEditorDraft, saveEditorDraft} from '@/helpers/editorDraftStorage'
 import {saveInTurn, textOnItsWay} from '@/helpers/saveInTurn'
 import { isEditorContentEmpty } from '@/helpers/editorContentEmpty'
 import {generateAttachmentUrl} from '@/helpers/attachments'
@@ -169,6 +169,7 @@ function cancelDelayedSave() {
 
 async function saveWithDelay() {
 	cancelDelayedSave()
+	saved.value = false
 	if (description.value === props.modelValue.description && textOnItsWay(descriptionStorageKey.value) === undefined) {
 		hasChanges.value = false
 		clearEditorDraft(descriptionStorageKey.value)
@@ -199,7 +200,12 @@ function discard() {
 	const onItsWay = textOnItsWay(descriptionStorageKey.value)
 	description.value = onItsWay ?? props.modelValue.description ?? ''
 	hasChanges.value = onItsWay !== undefined
-	if (onItsWay === undefined) clearEditorDraft(descriptionStorageKey.value, description.value)
+	if (onItsWay === undefined) {
+		clearEditorDraft(descriptionStorageKey.value, description.value)
+	} else if (loadEditorDraft(descriptionStorageKey.value) === null) {
+		// That save can still fail.
+		saveEditorDraft(descriptionStorageKey.value, onItsWay)
+	}
 }
 
 async function save() {
@@ -215,10 +221,11 @@ async function save() {
 	saving.value = true
 
 	try {
-		await saveInTurn(storageKey, text, async () => {
+		await saveInTurn(storageKey, text, async signal => {
 			const updated = await updateTask.mutateAsync({
 				id,
 				description: text,
+				signal,
 			})
 			clearEditorDraft(storageKey, text)
 			if (props.modelValue.id !== id) return
@@ -229,7 +236,8 @@ async function save() {
 			emit('update:modelValue', updated)
 		})
 
-		saved.value = true
+		// Not while newer words are waiting for their own save.
+		saved.value = !hasChanges.value
 	} catch (error) {
 		// If the task was deleted (404), silently skip saving
 		if ((error as {status?: number} | null)?.status === 404) {

@@ -35,6 +35,8 @@ import ProjectInTrashNotice from '@/components/project/ProjectInTrashNotice.vue'
 import TaskInTrashNotice from '@/components/tasks/partials/TaskInTrashNotice.vue'
 import {mapTaskEverywhere} from '@/client/queries/taskCache'
 import {taskKeys} from '@/client/queries/tasks'
+import Comments from '@/components/tasks/partials/Comments.vue'
+import Description from '@/components/tasks/partials/Description.vue'
 import EditLabels from '@/components/tasks/partials/EditLabels.vue'
 import PercentDoneSelect from '@/components/tasks/partials/PercentDoneSelect.vue'
 import Datepicker from '@/components/input/Datepicker.vue'
@@ -129,6 +131,18 @@ describe('TaskDetailView draft', () => {
 		await flushPromises()
 
 		expect(dueDatePicker(wrapper).props('modelValue')).toEqual(new Date('2024-01-01T10:00:00Z'))
+	})
+
+	it('gives every task its own description and comments, so leaving one saves what was typed there', async () => {
+		const wrapper = await mountDetail()
+		const first = [Description, Comments].map(part => wrapper.findComponent(part).vm)
+
+		await wrapper.setProps({taskId: 2})
+		await flushPromises()
+
+		expect(wrapper.findComponent(Description).props('modelValue')).toMatchObject({id: 2})
+		expect(wrapper.findComponent(Description).vm).not.toBe(first[0])
+		expect(wrapper.findComponent(Comments).vm).not.toBe(first[1])
 	})
 
 	it('reseeds the draft from the response of a save', async () => {
