@@ -30,8 +30,11 @@ vi.mock('vue-i18n', async importOriginal => ({
 import AddTask from './AddTask.vue'
 import {queryClient as appQueryClient} from '@/client/queryClient'
 
-function mountBox() {
+// What was typed stays with its list, so every test takes a list of its own.
+let nextList = 1
+function mountBox(projectId = nextList++) {
 	return shallowMount(AddTask, {
+		props: {projectId},
 		global: {
 			plugins: [createPinia(), [VueQueryPlugin, {queryClient: new QueryClient()}]],
 			mocks: {$t: (key: string) => key},
@@ -125,5 +128,59 @@ describe('AddTask', () => {
 			[2, 1],
 			[4, 3],
 		])
+	})
+
+	it('keeps what is typed for the list it was typed in', async () => {
+		const box = mountBox(100)
+		await box.get('textarea').setValue('Half a tas')
+		box.unmount()
+
+		expect(typed(mountBox(101))).toBe('')
+		expect(typed(mountBox(100))).toBe('Half a tas')
+	})
+
+	it('puts a failed task back into the box of its list, also when that was left or opened again meanwhile', async () => {
+		let fail!: (cause: unknown) => void
+		sdk.tasksBulkCreate.mockReturnValue(new Promise((_resolve, reject) => fail = reject))
+		const left = mountBox(102)
+		await add(left, 'Buy milk')
+		left.unmount()
+
+		const again = mountBox(102)
+		expect(typed(again)).toBe('')
+		await again.get('textarea').setValue('Next one')
+		fail(new Error('Failed to fetch'))
+		await flushPromises()
+
+		expect(typed(again)).toBe('Buy milk\nNext one')
+	})
+
+	it('holds a copy in the browser until the server has the task', async () => {
+		const stored = () => Object.entries(localStorage).filter(([key]) => key.endsWith('-103')).map(([, text]) => text)
+		let answer!: (value: unknown) => void
+		sdk.tasksBulkCreate.mockImplementation(input => new Promise(resolve => answer = () => resolve(createAll(input))))
+		const box = mountBox(103)
+
+		await add(box, 'Buy milk')
+		await box.get('textarea').setValue('Next one')
+		await flushPromises()
+		expect(stored()).toEqual(['Buy milk\nNext one'])
+
+		answer(undefined)
+		await flushPromises()
+		expect(stored()).toEqual(['Next one'])
+		await box.get('textarea').setValue('')
+		expect(stored()).toEqual([])
+	})
+
+	it('fills the box after a reload with what was not sent', async () => {
+		const box = mountBox(104)
+		await box.get('textarea').setValue('One\nTwo')
+
+		vi.resetModules()
+		const {useUnsentTasks} = await import('@/composables/useUnsentTasks')
+		const {setActivePinia} = await import('pinia')
+		setActivePinia(createPinia())
+		expect(useUnsentTasks(104).typed.value).toBe('One\nTwo')
 	})
 })
