@@ -7,13 +7,12 @@
 	<!-- Lies over the app and never replaces it: what was typed there has to be there when the connection is back.
 		A dialog, because it has to cover open dialogs too, and because the focus returns to where it was.
 		In the body, because Modal hides the whole #app below an open dialog on small screens.
-		Escape stops at the key: a second one closes a dialog no matter what @cancel says, and then reaches the app. -->
+		Keys stop before they reach it, see keepKeys. -->
 	<Teleport to="body">
 		<dialog
 			ref="offlineDialog"
 			class="app offline"
 			aria-labelledby="offline-title"
-			@keydown.esc.prevent
 			@cancel.prevent
 			@close="coverWhileOffline"
 		>
@@ -81,6 +80,7 @@
 
 <script lang="ts" setup>
 import {onMounted, useTemplateRef, watch} from 'vue'
+import {useEventListener} from '@vueuse/core'
 
 import Logo from '@/assets/logo.svg?component'
 import ApiConfig from '@/components/misc/ApiConfig.vue'
@@ -103,6 +103,14 @@ function coverWhileOffline() {
 	if (online.value) dialog.close()
 	else dialog.showModal()
 }
+// The shortcuts of the app listen on the document and would open things below or on top of the cover. The browser's own
+// keys, like reload and copy, work as ever. Escape does nothing: a second one closes a dialog no matter what @cancel says.
+function keepKeys(event: KeyboardEvent) {
+	if (!offlineDialog.value?.open) return
+	event.stopImmediatePropagation()
+	if (event.key === 'Escape') event.preventDefault()
+}
+useEventListener(window, 'keydown', keepKeys, {capture: true})
 onMounted(coverWhileOffline)
 watch(online, coverWhileOffline)
 </script>

@@ -51,6 +51,33 @@ describe('Ready while offline', () => {
 		expect(box.element.value).toBe('half a tas')
 	})
 
+	it('lets no key reach the page behind it, and leaves the keys of the browser alone', async () => {
+		const wrapper = mountReady()
+		const shortcut = vi.fn()
+		document.addEventListener('keydown', shortcut)
+		const press = (key: string, target: Element = document.body) => {
+			const event = new KeyboardEvent('keydown', {key, bubbles: true, cancelable: true})
+			target.dispatchEvent(event)
+			return event
+		}
+
+		press('k')
+		expect(shortcut).toHaveBeenCalledOnce()
+
+		online.value.value = false
+		await wrapper.vm.$nextTick()
+		expect(press('k').defaultPrevented).toBe(false)
+		press('k', cover())
+		expect(press('Escape', cover()).defaultPrevented).toBe(true)
+		expect(shortcut).toHaveBeenCalledOnce()
+
+		online.value.value = true
+		await wrapper.vm.$nextTick()
+		press('k')
+		expect(shortcut).toHaveBeenCalledTimes(2)
+		document.removeEventListener('keydown', shortcut)
+	})
+
 	it('says so from the start, and Escape does not take it away', async () => {
 		online.value.value = false
 		mountReady()
