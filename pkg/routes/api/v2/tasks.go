@@ -288,12 +288,10 @@ func tasksUpdate(ctx context.Context, in *struct {
 	if err := convertToHTML(ctx, &task.Description); err != nil {
 		return nil, translateDomainError(err)
 	}
-	fields, _ := humabridge.PatchedFields(ctx)
-	fields = slices.DeleteFunc(fields, func(field string) bool { return !models.IsTaskUpdateField(field) })
-	if len(fields) == 0 {
-		err = handler.DoUpdate(ctx, task, a)
+	if fields, isPatch := humabridge.PatchedFields(ctx); isPatch {
+		task, err = patchTask(ctx, task, fields, a)
 	} else {
-		task, err = updateTaskFields(ctx, task, fields, a)
+		err = handler.DoUpdate(ctx, task, a)
 	}
 	if err != nil {
 		return nil, translateDomainError(err)
@@ -302,8 +300,12 @@ func tasksUpdate(ctx context.Context, in *struct {
 	return &singleBody[models.Task]{Body: task}, nil
 }
 
-// updateTaskFields saves only the fields a PATCH changed, onto the task as it is stored now.
-func updateTaskFields(ctx context.Context, task *models.Task, fields []string, a web.Auth) (*models.Task, error) {
+// patchTask saves only the fields a PATCH changed, onto the task as it is stored now.
+func patchTask(ctx context.Context, task *models.Task, fields []string, a web.Auth) (*models.Task, error) {
+	fields = slices.DeleteFunc(fields, func(field string) bool { return !models.IsTaskUpdateField(field) })
+	if len(fields) == 0 {
+		return readWritableTask(task.ID, a)
+	}
 	if !slices.Contains(fields, "project_id") {
 		task.ProjectID = 0
 	}
@@ -319,6 +321,22 @@ func updateTaskFields(ctx context.Context, task *models.Task, fields []string, a
 		return nil, err
 	}
 	return update.Tasks[0], nil
+}
+
+// readWritableTask answers a PATCH that changed nothing a task update stores, such as its labels.
+func readWritableTask(id int64, a web.Auth) (*models.Task, error) {
+	s := db.NewReadSession()
+	defer s.Close()
+
+	task := &models.Task{ID: id}
+	canUpdate, err := task.CanUpdate(s, a)
+	if err != nil {
+		return nil, err
+	}
+	if !canUpdate {
+		return nil, handler.ErrGenericForbidden{}
+	}
+	return task, task.ReadOne(s, a)
 }
 
 func tasksDelete(ctx context.Context, in *struct {

@@ -72,6 +72,33 @@ func TestHumaTaskPatchKeepsOtherChanges(t *testing.T) {
 		})
 	}
 
+	for name, patch := range map[string]string{
+		"only relations":                    `{"is_favorite":true,"assignees":[],"reminders":[]}`,
+		"a relation and a read-only field":  `{"is_favorite":true,"index":773,"created":"2025-01-01T00:00:00Z"}`,
+		"only fields a task update ignores": `{"labels":[],"index":773,"position":1234,"created":"2025-01-01T00:00:00Z"}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			body := patchWhile(t, map[string]any{
+				"description": "an agent's findings",
+				"index":       742,
+			}, patch, "application/merge-patch+json")
+			db.AssertExists(t, "tasks", map[string]interface{}{
+				"id":          1,
+				"description": "an agent's findings",
+				"index":       742,
+			}, false)
+			assert.Contains(t, body, `"description":"an agent's findings"`)
+			assert.Contains(t, body, `"index":742`)
+		})
+	}
+
+	t.Run("a patch that stores nothing still needs write access", func(t *testing.T) {
+		e, err := setupTestEnv()
+		require.NoError(t, err)
+		rec := humaRequest(t, e, http.MethodPatch, "/api/v2/tasks/18", `{"position":1234}`, humaTokenFor(t, &testuser1), "application/merge-patch+json")
+		assert.Equal(t, http.StatusForbidden, rec.Code, "body: %s", rec.Body.String())
+	})
+
 	t.Run("the last one wins on the same field", func(t *testing.T) {
 		patchWhile(t, map[string]any{"title": "an agent's title"}, `{"title":"mine"}`, "application/merge-patch+json")
 		db.AssertExists(t, "tasks", map[string]interface{}{

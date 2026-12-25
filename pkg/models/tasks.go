@@ -1461,8 +1461,13 @@ func (t *Task) updateSingleTaskInViews(s *xorm.Session, a web.Auth, fields []str
 			}
 			fieldSet[f] = true
 		}
+		if len(cols) == 0 {
+			// Relations only. Without any column xorm would write every one that is not zero.
+			cols = append(cols, "updated")
+		}
 		colsToUpdate = cols
 
+		t.Index = ot.Index
 		if !fieldSet["title"] {
 			t.Title = ot.Title
 		}
