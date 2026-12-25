@@ -675,7 +675,7 @@ import {parseDateOrNull} from '@/helpers/parseDateOrNull'
 import {ref, reactive, computed, watch, nextTick, onBeforeUnmount, onMounted, useTemplateRef, type ComponentPublicInstance} from 'vue'
 import {useRouter, useRoute, type RouteLocation, onBeforeRouteLeave} from 'vue-router'
 import {useI18n} from 'vue-i18n'
-import {unrefElement, useDebounceFn, useElementSize, useIntersectionObserver, useMutationObserver} from '@vueuse/core'
+import {unrefElement, useDebounceFn, useElementSize, useEventListener, useIntersectionObserver, useMutationObserver} from '@vueuse/core'
 import {klona} from 'klona/lite'
 import isEqual from 'fast-deep-equal'
 
@@ -797,6 +797,13 @@ const taskQuery = useTask(
 		...(timeTrackingEnabled.value ? ['time_entries_count' as const] : []),
 	],
 )
+// Another device or an agent may have changed the task while this page was out of sight.
+function reloadWhenShown() {
+	if (document.visibilityState === 'visible' && taskQuery.task.value) taskQuery.refetch({cancelRefetch: false})
+}
+useEventListener(document, 'visibilitychange', reloadWhenShown)
+useEventListener(window, 'focus', reloadWhenShown)
+
 const task = ref(createTaskDraft())
 
 const DRAFT_FIELDS = [

@@ -38,6 +38,7 @@ import {
 	taskQueryKeys,
 } from './taskCache'
 import {getCachedProject, projectKeys} from './projects'
+import {newerDescriptionFromError} from './taskConflict'
 import {invalidateAfterTrashChange} from './trash'
 import {colorFromHex} from '@/helpers/color/colorFromHex'
 import {getDefaultBucketId, moveTaskToBucket} from '@/helpers/task'
@@ -86,11 +87,18 @@ function taskPatchBody(task: Task): JsonPatchOp[] {
 	return Object.entries(taskWriteBody(task)).map(([field, value]) => ({op: 'add', path: `/${field}`, value}))
 }
 
-async function patchTask(id: number, changes: Task, signal?: AbortSignal): Promise<Task> {
+type TaskChanges = Task & {
+	// The description this edit started from. With it the server refuses to put the new one over a newer one.
+	description_base?: string
+}
+
+async function patchTask(id: number, {description_base, ...changes}: TaskChanges, signal?: AbortSignal): Promise<Task> {
+	const body = taskPatchBody(changes)
+	if (description_base !== undefined) body.push({op: 'add', path: '/description_base', value: description_base})
 	const {data, error, response} = await patchTasksRead({
 		path: {task: id},
 		signal,
-		body: taskPatchBody(changes),
+		body,
 		throwOnError: false,
 	})
 	// An empty 304: the task already is what the patch asks for, so someone else was faster.
@@ -174,7 +182,9 @@ export function createTaskMutationOptions() {
 export function updateTaskMutationOptions(optimistic = false) {
 	return contextMutationOptions({
 		// Pass only what the person changed: every other field in here overwrites what an agent or another tab saved.
-		mutationFn: ({signal, ...task}: Task & Required<Pick<Task, 'id'>> & {signal?: AbortSignal}) => patchTask(task.id, task, signal),
+		mutationFn: ({signal, ...task}: TaskChanges & Required<Pick<Task, 'id'>> & {signal?: AbortSignal}) => patchTask(task.id, task, signal),
+		// Description.vue shows both texts instead.
+		toastError: (_input, cause) => newerDescriptionFromError(cause) === undefined,
 		optimistic: optimistic ? {
 			queryKeys: ({id}, client) => taskQueryKeys(client, id),
 			update: (task, client) => replaceTaskEverywhere(client, task),
