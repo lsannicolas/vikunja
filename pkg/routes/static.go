@@ -240,6 +240,9 @@ func getCacheControlHeader(info os.FileInfo, file io.ReadSeeker) (header string,
 		return "", err
 	}
 
+	// Go names scripts and styles with their charset, "text/javascript; charset=utf-8".
+	contentType, _, _ = strings.Cut(contentType, ";")
+
 	// Cache everything looking like an asset
 	if strings.HasPrefix(contentType, "image/") ||
 		strings.HasPrefix(contentType, "font/") ||

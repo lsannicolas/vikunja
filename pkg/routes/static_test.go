@@ -20,7 +20,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strings"
 	"testing"
+	"testing/fstest"
 
 	"code.vikunja.io/api/pkg/log"
 
@@ -78,6 +80,31 @@ func TestStaticServesExistingFile(t *testing.T) {
 	e.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/index.html", nil))
 
 	assert.Equal(t, http.StatusOK, rec.Code)
+}
+
+// Built scripts and styles carry a hash in their name, so a browser never has to ask for them again. The files that
+// name them are asked for at every visit, or a deploy would not arrive.
+func TestStaticCacheControl(t *testing.T) {
+	tests := map[string]string{
+		"index-BAKPjlrs.js":    cacheControlMax,
+		"index-D51COhv8.css":   cacheControlMax,
+		"logo.svg":             cacheControlMax,
+		"workbox-abc.js":       cacheControlMax,
+		"index.html":           cacheControlNone,
+		"sw.js":                cacheControlNone,
+		"manifest.webmanifest": cacheControlNone,
+		"robots.txt":           cacheControlNone,
+		"emojis.json":          cacheControlNone,
+	}
+	for name, want := range tests {
+		t.Run(name, func(t *testing.T) {
+			info, err := fstest.MapFS{name: &fstest.MapFile{Data: []byte("x")}}.Stat(name)
+			require.NoError(t, err)
+			got, err := getCacheControlHeader(info, strings.NewReader("x"))
+			require.NoError(t, err)
+			assert.Equal(t, want, got)
+		})
+	}
 }
 
 func TestStaticDoesNotHandleAPIRoutes(t *testing.T) {
