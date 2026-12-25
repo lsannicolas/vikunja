@@ -20,6 +20,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -66,6 +67,7 @@ func TestRememberCreatesKeepsNoSecretAndNothingLarge(t *testing.T) {
 		made               int
 	}{
 		{"/api/v2/projects/1/tasks", small, "made", 1},
+		{"/api/v2/projects/1/tasks/bulk", small, "made", 1},
 		{"/api/v2/projects/1/views/2/buckets", small, "made", 1},
 		{"/api/v2/tasks/1/comments", small, large, 2},
 		{"/api/v2/tasks/1/comments", large, "made", 2},
@@ -96,4 +98,29 @@ func TestRememberCreatesKeepsNoSecretAndNothingLarge(t *testing.T) {
 		}
 		assert.Equal(t, sent.made, made, sent.path)
 	}
+}
+
+func TestRememberCreatesKeepsLimitedBytes(t *testing.T) {
+	answer := strings.Repeat("a", createBytesKept)
+	made := 0
+	create := rememberCreates()(func(c *echo.Context) error {
+		made++
+		return c.String(http.StatusCreated, answer)
+	})
+	fits := createBytesMost / createBytesKept
+	send := func(id int) {
+		req := httptest.NewRequest(http.MethodPost, "/api/v2/labels", strings.NewReader("{}"))
+		req.Header.Set(createIDHeader, strconv.Itoa(id))
+		c := echo.New().NewContext(req, httptest.NewRecorder())
+		c.Set("api_token", &models.APIToken{})
+		c.Set("api_user", &user.User{ID: 1})
+		require.NoError(t, create(c))
+	}
+	for id := range fits + 1 {
+		send(id)
+	}
+	send(0)
+	assert.Equal(t, fits+1, made, "the first one is remembered")
+	send(fits)
+	assert.Equal(t, fits+2, made, "the one past the limit is not")
 }

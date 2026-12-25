@@ -37,14 +37,16 @@ const createIDHeader = "Idempotency-Key"
 
 const (
 	createAnswersKept = 15 * time.Minute
-	// What a page makes with one tap is a few kilobytes. Past these limits a create is made as if it had no id.
-	createBytesKept   = 64 << 10
+	// What a page makes with one tap is a few kilobytes, a hundred tasks at once some hundred. Past these limits a create
+	// is made as if it had no id.
+	createBytesKept   = 1 << 20
+	createBytesMost   = 64 << 20 // all answers together
 	createAnswersMost = 1000
 )
 
 // The creates a person repeats after a lost answer. No other answer is kept: some hold a secret that is shown once, such as
 // a new token or an invite link.
-var rememberedCreates = regexp.MustCompile(`/(labels|projects|tasks|comments|buckets|filters|teams|views|duplicate|relations|time-entries)/?$`)
+var rememberedCreates = regexp.MustCompile(`/(labels|projects|tasks|comments|buckets|filters|teams|views|duplicate|relations|time-entries|projects/[0-9]+/tasks/bulk)/?$`)
 
 type createAnswer struct {
 	done     chan struct{} // closed once the request that makes the thing has ended
@@ -80,6 +82,7 @@ func (r *createRecorder) Write(b []byte) (int, error) {
 func rememberCreates() echo.MiddlewareFunc {
 	var mu sync.Mutex
 	answers := map[[sha256.Size]byte]*createAnswer{}
+	bytesKept := 0
 
 	// The answer to give, or a new one to fill in.
 	find := func(key [sha256.Size]byte) (answer *createAnswer, known bool) {
@@ -87,6 +90,7 @@ func rememberCreates() echo.MiddlewareFunc {
 		defer mu.Unlock()
 		for k, a := range answers {
 			if !a.finished.IsZero() && time.Since(a.finished) > createAnswersKept {
+				bytesKept -= a.body.Len()
 				delete(answers, k)
 			}
 		}
@@ -146,8 +150,13 @@ func rememberCreates() echo.MiddlewareFunc {
 			defer func() {
 				mu.Lock()
 				defer mu.Unlock()
-				if answers[key] == answer && (answer.header == nil || answer.body.Len() > createBytesKept) {
-					delete(answers, key)
+				if answers[key] == answer {
+					size := answer.body.Len()
+					if answer.header == nil || size > createBytesKept || bytesKept+size > createBytesMost {
+						delete(answers, key)
+					} else {
+						bytesKept += size
+					}
 				}
 				answer.finished = time.Now()
 				close(answer.done)
