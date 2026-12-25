@@ -916,11 +916,15 @@ async function saveBucketLimit(bucketId: number, limit: number) {
 const setBucketLimitCancel = ref<ReturnType<typeof setTimeout> | null>(null)
 
 async function setBucketLimit(bucketId: number, now: boolean = false) {
-	const limit = parseInt(bucketLimitInputRef.value?.value || '')
-
 	if (setBucketLimitCancel.value !== null) {
 		clearTimeout(setBucketLimitCancel.value)
 	}
+
+	const input = bucketLimitInputRef.value
+	// A lone "-" also reads as empty.
+	if (!input || input.validity.badInput) return
+	// Left empty means no limit.
+	const limit = input.value === '' ? 0 : parseInt(input.value)
 
 	if (now) {
 		return saveBucketLimit(bucketId, limit)
