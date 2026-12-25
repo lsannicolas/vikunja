@@ -71,6 +71,34 @@ func TestRememberCreates(t *testing.T) {
 		wg.Wait()
 		assert.Equal(t, int64(1), labels("at once"))
 	})
+	t.Run("many tasks in one create, sent again and at once", func(t *testing.T) {
+		tasks := func(title string) int64 {
+			s := db.NewSession()
+			defer s.Close()
+			n, err := s.Table("tasks").Where("title = ?", title).Count()
+			require.NoError(t, err)
+			return n
+		}
+		bulk := func(title string) string {
+			return `{"tasks":[` + strings.TrimSuffix(strings.Repeat(`{"title":"`+title+`"},`, 100), ",") + `]}`
+		}
+		long := strings.Repeat("long ", 40) + "title"
+		first := create(token, "g", "/api/v2/projects/1/tasks/bulk", bulk(long))
+		again := create(token, "g", "/api/v2/projects/1/tasks/bulk", bulk(long))
+		require.Equal(t, http.StatusCreated, first.Code, first.Body.String())
+		assert.Equal(t, http.StatusCreated, again.Code)
+		assert.JSONEq(t, first.Body.String(), again.Body.String())
+		assert.Equal(t, int64(100), tasks(long))
+
+		var wg sync.WaitGroup
+		for range 4 {
+			wg.Go(func() {
+				assert.Equal(t, http.StatusCreated, create(token, "h", "/api/v2/projects/1/tasks/bulk", bulk("bulk at once")).Code)
+			})
+		}
+		wg.Wait()
+		assert.Equal(t, int64(100), tasks("bulk at once"))
+	})
 	t.Run("nothing is shared without the id, with another id, body or person", func(t *testing.T) {
 		other := humaTokenFor(t, &testuser2)
 		for _, r := range [][3]string{{token, "", "x"}, {token, "", "x"}, {token, "c", "x"}, {token, "d", "x"}, {other, "c", "x"}, {token, "c", "y"}} {

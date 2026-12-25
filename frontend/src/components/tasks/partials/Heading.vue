@@ -36,7 +36,7 @@
 			@keydown.enter.prevent.stop="!$event.isComposing && ($event.target as HTMLInputElement).blur()"
 			@keydown.esc.prevent.stop="!$event.isComposing && cancel($event.target as HTMLInputElement)"
 		>
-			{{ (task.title ?? '').trim() }}
+			{{ shownTitle }}
 		</h1>
 		<CustomTransition name="fade">
 			<span
@@ -130,6 +130,17 @@ onBeforeUnmount(() => {
 	window.removeEventListener('beforeunload', handleBeforeUnload)
 })
 
+// A task that is loaded again must not replace a title that is still being typed.
+const shownTitle = ref('')
+watch(
+	() => [props.task.id, props.task.title, titleHasChanges.value] as const,
+	([id], previous) => {
+		if (id === previous?.[0] && titleHasChanges.value) return
+		shownTitle.value = (props.task.title ?? '').trim()
+	},
+	{immediate: true},
+)
+
 // Reset titleHasChanges when the task changes
 watch(() => props.task.id, () => {
 	titleHasChanges.value = false
@@ -137,7 +148,7 @@ watch(() => props.task.id, () => {
 
 function handleTitleInput(event: Event) {
 	const target = event.target as HTMLInputElement
-	titleHasChanges.value = target.textContent !== (props.task.title ?? '')
+	titleHasChanges.value = target.textContent !== shownTitle.value
 }
 
 async function save(element: HTMLElement) {

@@ -5,10 +5,12 @@ import {QueryClient, VueQueryPlugin} from '@tanstack/vue-query'
 
 const sdk = vi.hoisted(() => ({patchTasksRead: vi.fn()}))
 vi.mock('@/client/generated', () => sdk)
-vi.mock('@/message', () => ({error: vi.fn(), success: vi.fn(), translatedError: (key: string) => new Error(key)}))
+const message = vi.hoisted(() => ({error: vi.fn(), success: vi.fn(), translatedError: (key: string) => new Error(key)}))
+vi.mock('@/message', () => message)
+const leaving = vi.hoisted(() => ({guard: async (): Promise<unknown> => undefined}))
 vi.mock('vue-router', async importOriginal => ({
 	...(await importOriginal<typeof import('vue-router')>()),
-	onBeforeRouteLeave: vi.fn(),
+	onBeforeRouteLeave: (guard: () => Promise<unknown>) => { leaving.guard = guard },
 }))
 vi.mock('vue-i18n', async importOriginal => ({
 	...await importOriginal<typeof import('vue-i18n')>(),
@@ -23,21 +25,30 @@ vi.mock('@/components/input/AsyncEditor', () => ({
 	},
 }))
 
+import {ApiError} from '@/client/problem'
 import Editor from '@/components/input/AsyncEditor'
+import {useAuthStore} from '@/stores/auth'
 import Description from './Description.vue'
 
 enableAutoUnmount(afterEach)
 
-const DRAFT = 'editorDraft-task-description-5'
+const DRAFT = 'editorDraft-task-description-1:1-5'
+const DRAFT_BASE = 'editorDraftBase-task-description-1:1-5'
 
-function mountDescription() {
+function mountDescription(description = '<p>old</p>', person = 1) {
+	const pinia = createPinia()
+	useAuthStore(pinia).setSession({id: person, type: 1, exp: 0})
 	const wrapper = shallowMount(Description, {
-		props: {modelValue: {id: 5, project_id: 1, title: 'Task', description: '<p>old</p>'}, canWrite: true},
+		props: {modelValue: {id: 5, project_id: 1, title: 'Task', description}, canWrite: true},
 		global: {
-			plugins: [createPinia(), [VueQueryPlugin, {queryClient: new QueryClient()}]],
+			plugins: [pinia, [VueQueryPlugin, {queryClient: new QueryClient()}]],
 			mocks: {$t: (key: string) => key},
 			config: {errorHandler: () => {}},
-			stubs: {Icon: true},
+			stubs: {
+				Icon: true,
+				Message: {template: '<div class="message"><slot /></div>'},
+				XButton: {template: '<button><slot /></button>'},
+			},
 		},
 	})
 	return {wrapper, editor: wrapper.findComponent(Editor)}
@@ -75,7 +86,10 @@ describe('Description draft', () => {
 		sdk.patchTasksRead.mockReturnValueOnce(new Promise(resolve => answer = resolve))
 		edit('<p>new</p>')
 		await flushPromises()
-		expect(sdk.patchTasksRead.mock.calls[0]![0].body).toEqual([{op: 'add', path: '/description', value: '<p>new</p>'}])
+		expect(sdk.patchTasksRead.mock.calls[0]![0].body).toEqual([
+			{op: 'add', path: '/description', value: '<p>new</p>'},
+			{op: 'add', path: '/description_base', value: '<p>old</p>'},
+		])
 
 		localStorage.setItem(DRAFT, '<p>new and more</p>')
 		answer({data: {id: 5, description: '<p>new</p>'}})
@@ -86,6 +100,33 @@ describe('Description draft', () => {
 		edit('<p>newer</p>')
 		await flushPromises()
 		expect(localStorage.getItem(DRAFT)).toBeNull()
+	})
+})
+
+describe('Description draft of a person', () => {
+	beforeEach(() => localStorage.clear())
+
+	const texts = (person: number) => {
+		const {wrapper} = mountDescription('<p>newer</p>', person)
+		return wrapper.findAllComponents(Editor).map(item => item.props('modelValue'))
+	}
+
+	it('is shown to that person only', () => {
+		localStorage.setItem(DRAFT, '<p>secret</p>')
+		localStorage.setItem(DRAFT_BASE, '<p>old</p>')
+
+		expect(texts(2)).toEqual(['<p>newer</p>'])
+		expect(localStorage.getItem(DRAFT)).toBe('<p>secret</p>')
+		expect(texts(1)).toEqual(['<p>newer</p>', '<p>secret</p>'])
+	})
+
+	it('is deleted and never shown when it does not say whose it is', () => {
+		for (const key of ['editorDraft-task-description-5', 'editorDraft-task-description-6']) localStorage.setItem(key, '<p>whose</p>')
+		localStorage.setItem('editorDraftBase-task-description-5', '<p>old</p>')
+		localStorage.setItem('editorDraft-task-comment-5', '<p>comment</p>')
+
+		expect(texts(1)).toEqual(['<p>newer</p>'])
+		expect(Object.keys(localStorage)).toEqual(['editorDraft-task-comment-5'])
 	})
 })
 
@@ -226,5 +267,230 @@ describe('Description saves', () => {
 		expect(sdk.patchTasksRead.mock.calls[0]![0].signal.aborted).toBe(true)
 		expect(sent()).toEqual(['<p>first</p>', '<p>second</p>'])
 		expect(localStorage.getItem(DRAFT)).toBeNull()
+	})
+})
+
+// A server that refuses a text typed on another one than it holds, as pkg/models/task_description_base.go does.
+describe('Description changed on another device', () => {
+	let holds: string
+
+	const op = (body: {path: string, value: string}[], path: string) => body.find(item => item.path === path)!.value
+	function answer({body}: {body: {path: string, value: string}[]}) {
+		const text = op(body, '/description')
+		if (holds !== op(body, '/description_base') && holds !== text) throw new ApiError({
+			status: 409,
+			detail: 'changed',
+			code: 4043,
+			details: {id: 5, description: holds},
+		})
+		holds = text
+		return {data: {id: 5, description: text}}
+	}
+
+	beforeEach(() => {
+		localStorage.clear()
+		message.error.mockClear()
+		holds = '<p>old</p>'
+		sdk.patchTasksRead.mockReset()
+		sdk.patchTasksRead.mockImplementation(async request => answer(request))
+	})
+
+	const button = (wrapper: ReturnType<typeof mountDescription>['wrapper'], text: string) =>
+		wrapper.findAll('button').find(item => item.text() === `task.description.${text}`)!
+	// The editor of the person's own text. The other one only shows what is stored.
+	const box = (wrapper: ReturnType<typeof mountDescription>['wrapper']) =>
+		wrapper.getComponent('.tiptap__task-description') as unknown as ReturnType<typeof mountDescription>['editor']
+	const isAsking = (wrapper: ReturnType<typeof mountDescription>['wrapper']) => wrapper.find('.description-conflict').exists()
+
+	async function bothTyped() {
+		const mounted = mountDescription()
+		type(mounted.editor, '<p>old laptop</p>')
+		holds = '<p>old phone</p>'
+		mounted.editor.vm.$emit('save')
+		await flushPromises()
+		return mounted
+	}
+
+	it('stops the save and shows both texts', async () => {
+		const {wrapper} = await bothTyped()
+
+		expect(holds).toBe('<p>old phone</p>')
+		expect(wrapper.findAllComponents(Editor).map(item => item.props('modelValue')))
+			.toEqual(['<p>old phone</p>', '<p>old laptop</p>'])
+		expect(localStorage.getItem(DRAFT)).toBe('<p>old laptop</p>')
+		expect(message.error).not.toHaveBeenCalled()
+	})
+
+	it.each([
+		['keepBoth', '<p>old phone</p><p>old laptop</p>'],
+		['keepMine', '<p>old laptop</p>'],
+		['keepSaved', '<p>old phone</p>'],
+	])('stores what the person chose: %s', async (choice, text) => {
+		const {wrapper} = await bothTyped()
+
+		await button(wrapper, choice).trigger('click')
+		await flushPromises()
+
+		expect(holds).toBe(text)
+		expect(box(wrapper).props('modelValue')).toBe(text)
+		expect(isAsking(wrapper)).toBe(false)
+		expect(localStorage.getItem(DRAFT)).toBeNull()
+		expect(localStorage.getItem(DRAFT_BASE)).toBeNull()
+	})
+
+	it('asks again when the text changes once more before the choice', async () => {
+		const {wrapper} = await bothTyped()
+		holds = '<p>third</p>'
+
+		await button(wrapper, 'keepBoth').trigger('click')
+		await flushPromises()
+
+		expect(holds).toBe('<p>third</p>')
+		expect(isAsking(wrapper)).toBe(true)
+		expect(box(wrapper).props('modelValue')).toBe('<p>old phone</p><p>old laptop</p>')
+	})
+
+	describe('and once more while both texts are shown', () => {
+		async function thirdSaved() {
+			const mounted = await bothTyped()
+			holds = '<p>third</p>'
+			// The page got the focus back and loaded the task again.
+			await mounted.wrapper.setProps({modelValue: {id: 5, project_id: 1, title: 'Task', description: holds}})
+			return mounted
+		}
+
+		it.each([
+			['keepBoth', '<p>third</p><p>old laptop</p>'],
+			['keepMine', '<p>old laptop</p>'],
+		])('shows the third text and asks again: %s', async (choice, text) => {
+			const {wrapper} = await thirdSaved()
+			await button(wrapper, choice).trigger('click')
+			await flushPromises()
+
+			expect(holds).toBe('<p>third</p>')
+			expect(wrapper.findAllComponents(Editor).map(item => item.props('modelValue')))
+				.toEqual(['<p>third</p>', '<p>old laptop</p>'])
+
+			await button(wrapper, choice).trigger('click')
+			await flushPromises()
+			expect(holds).toBe(text)
+			expect(isAsking(wrapper)).toBe(false)
+		})
+
+		it('takes the third text and sends nothing: keepSaved', async () => {
+			const {wrapper} = await thirdSaved()
+			sdk.patchTasksRead.mockClear()
+			await button(wrapper, 'keepSaved').trigger('click')
+			await flushPromises()
+
+			expect(sdk.patchTasksRead).not.toHaveBeenCalled()
+			expect(holds).toBe('<p>third</p>')
+			expect(box(wrapper).props('modelValue')).toBe('<p>third</p>')
+			expect(isAsking(wrapper)).toBe(false)
+			expect(localStorage.getItem(DRAFT)).toBeNull()
+		})
+	})
+
+	it('keeps what is typed and what Escape would drop while both texts are shown', async () => {
+		const {wrapper} = await bothTyped()
+		type(box(wrapper), '<p>old laptop and more</p>')
+		localStorage.removeItem(DRAFT)
+		box(wrapper).vm.$emit('discard')
+		await flushPromises()
+
+		expect(box(wrapper).props('modelValue')).toBe('<p>old laptop and more</p>')
+		expect(localStorage.getItem(DRAFT)).toBe('<p>old laptop and more</p>')
+		expect(isAsking(wrapper)).toBe(true)
+	})
+
+	it('keeps typed words when the task is loaded again, and still knows what they were typed on', async () => {
+		const {wrapper, editor} = mountDescription()
+		type(editor, '<p>old laptop</p>')
+		holds = '<p>old phone</p>'
+		await wrapper.setProps({modelValue: {id: 5, project_id: 1, title: 'Task', description: holds}})
+		expect(box(wrapper).props('modelValue')).toBe('<p>old laptop</p>')
+
+		box(wrapper).vm.$emit('save')
+		await flushPromises()
+		expect(holds).toBe('<p>old phone</p>')
+		expect(isAsking(wrapper)).toBe(true)
+	})
+
+	it('shows a newer text when nothing was typed, and saves on top of it', async () => {
+		const {wrapper, editor} = mountDescription()
+		holds = '<p>old phone</p>'
+		await wrapper.setProps({modelValue: {id: 5, project_id: 1, title: 'Task', description: holds}})
+		expect(editor.props('modelValue')).toBe('<p>old phone</p>')
+
+		type(editor, '<p>old phone laptop</p>')
+		editor.vm.$emit('save')
+		await flushPromises()
+		expect(holds).toBe('<p>old phone laptop</p>')
+	})
+
+	it('takes a text for its own when only the answer was lost', async () => {
+		const {wrapper, editor} = mountDescription()
+		sdk.patchTasksRead.mockImplementationOnce(async request => {
+			answer(request)
+			throw new Error('Failed to fetch')
+		})
+		type(editor, '<p>old first</p>')
+		editor.vm.$emit('save')
+		await flushPromises()
+		type(editor, '<p>old first second</p>')
+		editor.vm.$emit('save')
+		await flushPromises()
+
+		expect(holds).toBe('<p>old first second</p>')
+		expect(isAsking(wrapper)).toBe(false)
+	})
+
+	it('sends an old text again after a lost answer, since the server may hold the new one', async () => {
+		const {wrapper, editor} = mountDescription()
+		sdk.patchTasksRead.mockImplementationOnce(async request => {
+			answer(request)
+			throw new Error('Failed to fetch')
+		})
+		type(editor, '<p>old first</p>')
+		editor.vm.$emit('save')
+		await flushPromises()
+		type(editor, '<p>old</p>')
+		editor.vm.$emit('save')
+		await flushPromises()
+
+		expect(holds).toBe('<p>old</p>')
+		expect(isAsking(wrapper)).toBe(false)
+	})
+
+	it('stays on the page once to show both, then lets the person go with the text kept', async () => {
+		const {wrapper, editor} = mountDescription()
+		type(editor, '<p>old laptop</p>')
+		holds = '<p>old phone</p>'
+
+		expect(await leaving.guard()).toBe(false)
+		await flushPromises()
+		expect(isAsking(wrapper)).toBe(true)
+		expect(await leaving.guard()).toBe(true)
+	})
+
+	it('shows both when a text left behind is opened again after the task changed', async () => {
+		const {wrapper, editor} = mountDescription()
+		type(editor, '<p>old laptop</p>')
+		holds = '<p>old phone</p>'
+		wrapper.unmount()
+		await flushPromises()
+		expect(message.error).toHaveBeenCalledWith({message: 'task.description.changedElsewhereLeft'})
+
+		// First what the page still remembers, then what the server has.
+		const again = mountDescription('<p>old</p>').wrapper
+		expect(isAsking(again)).toBe(false)
+		await again.setProps({modelValue: {id: 5, project_id: 1, title: 'Task', description: holds}})
+		await flushPromises()
+		expect(isAsking(again)).toBe(true)
+		expect(box(again).props('modelValue')).toBe('<p>old laptop</p>')
+
+		await button(again, 'keepBoth').trigger('click')
+		await flushPromises()
+		expect(holds).toBe('<p>old phone</p><p>old laptop</p>')
 	})
 })

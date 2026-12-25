@@ -38,6 +38,8 @@ import {
 	taskQueryKeys,
 } from './taskCache'
 import {getCachedProject, projectKeys} from './projects'
+import {CREATE_ID_HEADER} from '@/client/createIds'
+import {newerDescriptionFromError} from './taskConflict'
 import {invalidateAfterTrashChange} from './trash'
 import {colorFromHex} from '@/helpers/color/colorFromHex'
 import {getDefaultBucketId, moveTaskToBucket} from '@/helpers/task'
@@ -86,11 +88,18 @@ function taskPatchBody(task: Task): JsonPatchOp[] {
 	return Object.entries(taskWriteBody(task)).map(([field, value]) => ({op: 'add', path: `/${field}`, value}))
 }
 
-async function patchTask(id: number, changes: Task, signal?: AbortSignal): Promise<Task> {
+type TaskChanges = Task & {
+	// The description this edit started from. With it the server refuses to put the new one over a newer one.
+	description_base?: string
+}
+
+async function patchTask(id: number, {description_base, ...changes}: TaskChanges, signal?: AbortSignal): Promise<Task> {
+	const body = taskPatchBody(changes)
+	if (description_base !== undefined) body.push({op: 'add', path: '/description_base', value: description_base})
 	const {data, error, response} = await patchTasksRead({
 		path: {task: id},
 		signal,
-		body: taskPatchBody(changes),
+		body,
 		throwOnError: false,
 	})
 	// An empty 304: the task already is what the patch asks for, so someone else was faster.
@@ -174,7 +183,9 @@ export function createTaskMutationOptions() {
 export function updateTaskMutationOptions(optimistic = false) {
 	return contextMutationOptions({
 		// Pass only what the person changed: every other field in here overwrites what an agent or another tab saved.
-		mutationFn: ({signal, ...task}: Task & Required<Pick<Task, 'id'>> & {signal?: AbortSignal}) => patchTask(task.id, task, signal),
+		mutationFn: ({signal, ...task}: TaskChanges & Required<Pick<Task, 'id'>> & {signal?: AbortSignal}) => patchTask(task.id, task, signal),
+		// Description.vue shows both texts instead.
+		toastError: (_input, cause) => newerDescriptionFromError(cause) === undefined,
 		optimistic: optimistic ? {
 			queryKeys: ({id}, client) => taskQueryKeys(client, id),
 			update: (task, client) => replaceTaskEverywhere(client, task),
@@ -197,35 +208,42 @@ export function deleteTaskMutationOptions() {
 
 export function bulkCreateTasksMutationOptions() {
 	return contextMutationOptions({
-		mutationFn: async (input: Task[]) => {
+		// With a `sendId` the server knows the same input when it is sent again.
+		mutationFn: async ({tasks: input, sendId}: {tasks: Task[], sendId?: string}) => {
 			const context = captureClientRequestContext()
 			const tasks: (Task | null)[] = Array(input.length).fill(null)
 			let error: unknown = null
+			// The server may have made some of the tasks that are missing here.
+			let isUnanswered = false
 			const groups = new Map<number, {task: Task, index: number}[]>()
 			input.forEach((task, index) => {
 				const project = task.project_id ?? 0
 				groups.set(project, [...(groups.get(project) ?? []), {task, index}])
 			})
 			for (const [project, entries] of groups) {
-				const batches = []
-				for (let index = 0; index < entries.length; index += 100) batches.push(entries.slice(index, index + 100))
+				const batches: {first: number, batch: typeof entries}[] = []
+				for (let first = 0; first < entries.length; first += 100) batches.push({first, batch: entries.slice(first, first + 100)})
 				// The API inserts batches at the top, so submit the last batch first.
-				for (const batch of batches.reverse()) {
+				for (const {first, batch} of batches.reverse()) {
 					assertClientRequestContext(context)
 					try {
 						const {data} = await tasksBulkCreate({
 							path: {project},
+							// Counted from the top, where what failed stays when the batches below are done.
+							...(sendId && {headers: {[CREATE_ID_HEADER]: `${sendId}-${first}`}}),
 							body: {tasks: batch.map(({task}) => taskWriteBody(task))},
 						})
 						if (data.tasks?.length !== batch.length) throw translatedError('task.bulkCreateUnexpectedResponse')
 						data.tasks!.forEach((task, index) => { tasks[batch[index].index] = task })
 					} catch (cause) {
 						error ??= cause
+						const status = (cause as {status?: number} | null)?.status ?? 0
+						isUnanswered ||= status < 400 || status >= 500
 						break
 					}
 				}
 			}
-			return {tasks, error}
+			return {tasks, error, isUnanswered}
 		},
 		// The backend keeps the input order top to bottom, so insert back to front.
 		onSuccess: ({tasks}, _input, client) => [...tasks].reverse().forEach(task => {

@@ -1286,7 +1286,15 @@
       "1week": "1 week"
     },
     "description": {
-      "placeholder": "Enter a description, hit '/' for more options…"
+      "placeholder": "Enter a description, hit '/' for more options…",
+      "changedElsewhere": "This description was changed somewhere else while you were writing, so yours is not saved yet. Nothing is lost: here are both texts.",
+      "changedElsewhereLeft": "The description of a task was changed somewhere else while you were writing. Your text is kept: open the task again to see both.",
+      "savedText": "Saved now",
+      "savedTextEmpty": "The saved description is empty.",
+      "yourText": "What you typed",
+      "keepBoth": "Keep both",
+      "keepMine": "Keep only mine",
+      "keepSaved": "Keep only the saved one"
     },
     "assignee": {
       "placeholder": "Type to assign a user…",
@@ -1670,6 +1678,7 @@
     "4035": "The uploaded file exceeds the maximum configured file size.",
     "4040": "This task is in the trash.",
     "4041": "This task hierarchy is too large to add more subtasks or parent tasks.",
+    "4043": "The description of this task was changed since you started to edit it. Nothing was saved.",
     "6001": "The team name cannot be empty.",
     "6002": "The team does not exist.",
     "6004": "The team already has access to that project.",

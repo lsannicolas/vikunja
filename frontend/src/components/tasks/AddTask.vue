@@ -78,12 +78,15 @@ import {error} from '@/message'
 import {useAuthStore} from '@/stores/auth'
 import {useConfigStore} from '@/stores/config'
 import {reportSkippedLabels, useQuickAddTask} from '@/composables/useQuickAddTask'
+import {useUnsentTasks, type SendTry} from '@/composables/useUnsentTasks'
 
 import {useAutoHeightTextarea} from '@/composables/useAutoHeightTextarea'
 import {useDelayedLoading} from '@/composables/useDelayedLoading'
 
-const {autofocus = true} = defineProps<{
+const {autofocus = true, projectId = undefined} = defineProps<{
 	autofocus?: boolean,
+	// The list the box belongs to. What was typed there and not sent is kept for it.
+	projectId?: number,
 }>()
 
 const emit = defineEmits<{
@@ -92,7 +95,7 @@ const emit = defineEmits<{
 
 const textareaId = computed(() => `task-add-textarea-${Math.random().toString(36).substr(2, 9)}`)
 
-const newTaskTitle = ref('')
+const {typed: newTaskTitle, handOver} = useUnsentTasks(() => projectId)
 const {textarea: newTaskInput} = useAutoHeightTextarea(newTaskTitle)
 
 const {t} = useI18n({useScope: 'global'})
@@ -129,20 +132,16 @@ async function addTask() {
 		return
 	}
 
-	const text = newTaskTitle.value
-	if (text === '') {
+	if (newTaskTitle.value === '') {
 		errorMessage.value = t('project.create.addTitleRequired')
 		return
 	}
 	errorMessage.value = ''
 
 	adding.value = true
-	// Emptied before the first wait, so that the next task can be typed right away.
-	newTaskTitle.value = ''
 	try {
-		await createTasks(text)
+		await handOver(createTasks)
 	} catch (e) {
-		putBack(text)
 		if (e instanceof Error && e.message === 'NO_PROJECT') {
 			errorMessage.value = t('project.create.addProjectRequired')
 			return
@@ -151,10 +150,6 @@ async function addTask() {
 	} finally {
 		adding.value = false
 	}
-}
-
-function putBack(text: string) {
-	newTaskTitle.value = newTaskTitle.value === '' ? text : `${text}\n${newTaskTitle.value}`
 }
 
 // The lines that failed, indented only below a parent that failed too.
@@ -171,7 +166,8 @@ function failedLines(lines: TaskWithParent[], created: Map<number, ITask>) {
 	}).join('\n')
 }
 
-async function createTasks(text: string) {
+// Answers with the lines that are not on the server.
+async function createTasks(text: string, attempt: SendTry): Promise<string> {
 	const context = captureClientRequestContext()
 	const magicMode = authStore.settings.frontend_settings.quick_add_magic_mode
 	const lines = parseSubtasksViaIndention(text, magicMode)
@@ -205,13 +201,12 @@ async function createTasks(text: string) {
 
 	// Input like a lone bullet passes the empty check but parses to nothing.
 	if (entries.length === 0) {
-		putBack(text)
 		errorMessage.value = t('project.create.addTitleRequired')
-		return
+		return text
 	}
 
 	assertClientRequestContext(context)
-	const bulk = await createNewTasksBulk(entries.map(({title, project_id}) => ({title, project_id})))
+	const bulk = await createNewTasksBulk(entries.map(({title, project_id}) => ({title, project_id})), attempt)
 	const created = new Map<number, ITask>()
 	entries.forEach(({line}, index) => {
 		const task = bulk.tasks[index]
@@ -248,10 +243,9 @@ async function createTasks(text: string) {
 		emit('tasksAdded', [...created.values()])
 	}
 
-	if (bulk.error !== null) {
-		putBack(created.size === 0 ? text : failedLines(lines, created))
-		error(bulk.error)
-	}
+	if (bulk.error === null) return ''
+	error(bulk.error)
+	return created.size === 0 ? text : failedLines(lines, created)
 }
 
 function handleEnter(e: KeyboardEvent) {

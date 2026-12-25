@@ -122,6 +122,18 @@ describe('TaskDetailView draft', () => {
 		expect(wrapper.findComponent(EditLabels).props('modelValue')).toEqual([{id: 1, title: 'First'}, {id: 2, title: 'Second'}])
 	})
 
+	it('loads the task again when the page is shown, and keeps an unsaved edit', async () => {
+		const wrapper = await mountDetail()
+		dueDatePicker(wrapper).vm.$emit('update:modelValue', new Date('2024-02-02T10:00:00Z'))
+		sdk.tasksRead.mockImplementation(async () => ({data: serverTask(1, {description: '<p>from the phone</p>'})}))
+
+		document.dispatchEvent(new Event('visibilitychange'))
+		await flushPromises()
+
+		expect(wrapper.findComponent(Description).props('modelValue')).toMatchObject({description: '<p>from the phone</p>'})
+		expect(dueDatePicker(wrapper).props('modelValue')).toEqual(new Date('2024-02-02T10:00:00Z'))
+	})
+
 	it('reseeds the draft when the task id changes', async () => {
 		const wrapper = await mountDetail()
 		dueDatePicker(wrapper).vm.$emit('update:modelValue', new Date('2024-02-02T10:00:00Z'))

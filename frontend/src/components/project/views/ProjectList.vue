@@ -33,6 +33,7 @@
 					<AddTask
 						v-if="canAdd"
 						ref="addTaskRef"
+						:project-id="projectId"
 						class="list-view__add-task d-print-none"
 						@tasksAdded="updateTaskList"
 					/>

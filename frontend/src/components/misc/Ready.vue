@@ -4,21 +4,34 @@
 		class="offline"
 		style="height: 0;width: 0;"
 	/>
-	<div
-		v-if="!online"
-		class="app offline"
-	>
-		<div class="offline-message">
-			<h1 class="title">
-				{{ $t('offline.title') }}
-			</h1>
-			<p>{{ $t('offline.text') }}</p>
-		</div>
-	</div>
-	<template v-else-if="baseStore.ready">
+	<!-- Lies over the app and never replaces it: what was typed there has to be there when the connection is back.
+		A dialog, because it has to cover open dialogs too, and because the focus returns to where it was.
+		In the body, because Modal hides the whole #app below an open dialog on small screens.
+		Keys stop before they reach it, see keepKeys. -->
+	<Teleport to="body">
+		<dialog
+			ref="offlineDialog"
+			class="app offline"
+			aria-labelledby="offline-title"
+			@cancel.prevent
+			@close="coverWhileOffline"
+		>
+			<div class="ui-aura" />
+			<div class="offline-message">
+				<h1
+					id="offline-title"
+					class="title"
+				>
+					{{ $t('offline.title') }}
+				</h1>
+				<p>{{ $t('offline.text') }}</p>
+			</div>
+		</dialog>
+	</Teleport>
+	<template v-if="baseStore.ready">
 		<slot />
 	</template>
-	<section v-else-if="baseStore.error !== ''">
+	<section v-else-if="online && baseStore.error !== ''">
 		<NoAuthWrapper>
 			<Message
 				v-if="baseStore.error === ERROR_RATE_LIMITED"
@@ -66,6 +79,9 @@
 </template>
 
 <script lang="ts" setup>
+import {onMounted, useTemplateRef, watch} from 'vue'
+import {useEventListener} from '@vueuse/core'
+
 import Logo from '@/assets/logo.svg?component'
 import ApiConfig from '@/components/misc/ApiConfig.vue'
 import Message from '@/components/misc/Message.vue'
@@ -79,6 +95,24 @@ import {ERROR_RATE_LIMITED, useBaseStore} from '@/stores/base'
 
 const online = useOnline()
 const baseStore = useBaseStore()
+
+const offlineDialog = useTemplateRef<HTMLDialogElement>('offlineDialog')
+function coverWhileOffline() {
+	const dialog = offlineDialog.value
+	if (!dialog || dialog.open === !online.value) return
+	if (online.value) dialog.close()
+	else dialog.showModal()
+}
+// The shortcuts of the app listen on the document and would open things below or on top of the cover. The browser's own
+// keys, like reload and copy, work as ever. Escape does nothing: a second one closes a dialog no matter what @cancel says.
+function keepKeys(event: KeyboardEvent) {
+	if (!offlineDialog.value?.open) return
+	event.stopImmediatePropagation()
+	if (event.key === 'Escape') event.preventDefault()
+}
+useEventListener(window, 'keydown', keepKeys, {capture: true})
+onMounted(coverWhileOffline)
+watch(online, coverWhileOffline)
 </script>
 
 <style lang="scss" scoped>
@@ -119,6 +153,16 @@ const baseStore = useBaseStore()
 	background: url('@/assets/llama-nightscape.jpg') no-repeat center;
 	background-size: cover;
 	block-size: 100vh;
+}
+
+dialog.offline {
+	inline-size: 100vw;
+	max-inline-size: none;
+	max-block-size: none;
+	background-color: var(--bg);
+	margin: 0;
+	padding: 0;
+	border: 0;
 }
 
 .offline-message {

@@ -336,6 +336,7 @@
 					<AddTask
 						v-if="canWrite"
 						class="table-view__add-task d-print-none"
+						:project-id="projectId"
 						:autofocus="false"
 					/>
 

@@ -227,6 +227,7 @@ import {isEditorContentEmpty} from '@/helpers/editorContentEmpty'
 import inputPrompt from '@/helpers/inputPrompt'
 import {getScrollParent} from '@/helpers/getScrollParent'
 import {setLinkInEditor} from '@/components/input/editor/setLinkInEditor'
+import {goneFrom} from '@/helpers/goneFrom'
 import {saveEditorDraft, loadEditorDraft, clearEditorDraft} from '@/helpers/editorDraftStorage'
 import {error} from '@/message'
 
@@ -439,6 +440,7 @@ function bubbleSave() {
 
 async function exitEditMode() {
 	// Only this edit is thrown away, not what an earlier one left unsaved.
+	const shown = editor.value?.getHTML()
 	const kept = [...new Set([draftBeforeEdit, unsavedText.value])].filter(Boolean).join('')
 	saveEditorDraft(props.storageKey, kept)
 
@@ -449,7 +451,9 @@ async function exitEditMode() {
 	if (isEditing.value) {
 		internalMode.value = 'preview'
 	}
-	offerUnsavedText(kept || null)
+	// The parent may keep what was typed. Bringing back an older text of that would only double it.
+	const isThrownAway = shown === undefined || editor.value?.getHTML() !== shown
+	offerUnsavedText((isThrownAway ? kept : unsavedText.value ?? goneFrom(shown, kept)) || null)
 }
 
 async function setEditIfApplicable(event: MouseEvent) {
