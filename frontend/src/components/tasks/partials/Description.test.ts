@@ -27,18 +27,21 @@ vi.mock('@/components/input/AsyncEditor', () => ({
 
 import {ApiError} from '@/client/problem'
 import Editor from '@/components/input/AsyncEditor'
+import {useAuthStore} from '@/stores/auth'
 import Description from './Description.vue'
 
 enableAutoUnmount(afterEach)
 
-const DRAFT = 'editorDraft-task-description-5'
-const DRAFT_BASE = 'editorDraftBase-task-description-5'
+const DRAFT = 'editorDraft-task-description-1:1-5'
+const DRAFT_BASE = 'editorDraftBase-task-description-1:1-5'
 
-function mountDescription(description = '<p>old</p>') {
+function mountDescription(description = '<p>old</p>', person = 1) {
+	const pinia = createPinia()
+	useAuthStore(pinia).setSession({id: person, type: 1, exp: 0})
 	const wrapper = shallowMount(Description, {
 		props: {modelValue: {id: 5, project_id: 1, title: 'Task', description}, canWrite: true},
 		global: {
-			plugins: [createPinia(), [VueQueryPlugin, {queryClient: new QueryClient()}]],
+			plugins: [pinia, [VueQueryPlugin, {queryClient: new QueryClient()}]],
 			mocks: {$t: (key: string) => key},
 			config: {errorHandler: () => {}},
 			stubs: {
@@ -97,6 +100,33 @@ describe('Description draft', () => {
 		edit('<p>newer</p>')
 		await flushPromises()
 		expect(localStorage.getItem(DRAFT)).toBeNull()
+	})
+})
+
+describe('Description draft of a person', () => {
+	beforeEach(() => localStorage.clear())
+
+	const texts = (person: number) => {
+		const {wrapper} = mountDescription('<p>newer</p>', person)
+		return wrapper.findAllComponents(Editor).map(item => item.props('modelValue'))
+	}
+
+	it('is shown to that person only', () => {
+		localStorage.setItem(DRAFT, '<p>secret</p>')
+		localStorage.setItem(DRAFT_BASE, '<p>old</p>')
+
+		expect(texts(2)).toEqual(['<p>newer</p>'])
+		expect(localStorage.getItem(DRAFT)).toBe('<p>secret</p>')
+		expect(texts(1)).toEqual(['<p>newer</p>', '<p>secret</p>'])
+	})
+
+	it('is deleted and never shown when it does not say whose it is', () => {
+		for (const key of ['editorDraft-task-description-5', 'editorDraft-task-description-6']) localStorage.setItem(key, '<p>whose</p>')
+		localStorage.setItem('editorDraftBase-task-description-5', '<p>old</p>')
+		localStorage.setItem('editorDraft-task-comment-5', '<p>comment</p>')
+
+		expect(texts(1)).toEqual(['<p>newer</p>'])
+		expect(Object.keys(localStorage)).toEqual(['editorDraft-task-comment-5'])
 	})
 })
 
@@ -318,6 +348,47 @@ describe('Description changed on another device', () => {
 		expect(holds).toBe('<p>third</p>')
 		expect(isAsking(wrapper)).toBe(true)
 		expect(box(wrapper).props('modelValue')).toBe('<p>old phone</p><p>old laptop</p>')
+	})
+
+	describe('and once more while both texts are shown', () => {
+		async function thirdSaved() {
+			const mounted = await bothTyped()
+			holds = '<p>third</p>'
+			// The page got the focus back and loaded the task again.
+			await mounted.wrapper.setProps({modelValue: {id: 5, project_id: 1, title: 'Task', description: holds}})
+			return mounted
+		}
+
+		it.each([
+			['keepBoth', '<p>third</p><p>old laptop</p>'],
+			['keepMine', '<p>old laptop</p>'],
+		])('shows the third text and asks again: %s', async (choice, text) => {
+			const {wrapper} = await thirdSaved()
+			await button(wrapper, choice).trigger('click')
+			await flushPromises()
+
+			expect(holds).toBe('<p>third</p>')
+			expect(wrapper.findAllComponents(Editor).map(item => item.props('modelValue')))
+				.toEqual(['<p>third</p>', '<p>old laptop</p>'])
+
+			await button(wrapper, choice).trigger('click')
+			await flushPromises()
+			expect(holds).toBe(text)
+			expect(isAsking(wrapper)).toBe(false)
+		})
+
+		it('takes the third text and sends nothing: keepSaved', async () => {
+			const {wrapper} = await thirdSaved()
+			sdk.patchTasksRead.mockClear()
+			await button(wrapper, 'keepSaved').trigger('click')
+			await flushPromises()
+
+			expect(sdk.patchTasksRead).not.toHaveBeenCalled()
+			expect(holds).toBe('<p>third</p>')
+			expect(box(wrapper).props('modelValue')).toBe('<p>third</p>')
+			expect(isAsking(wrapper)).toBe(false)
+			expect(localStorage.getItem(DRAFT)).toBeNull()
+		})
 	})
 
 	it('keeps what is typed and what Escape would drop while both texts are shown', async () => {

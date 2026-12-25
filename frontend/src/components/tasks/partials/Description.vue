@@ -56,21 +56,21 @@
 				<div class="description-conflict__actions">
 					<XButton
 						:shadow="false"
-						@click="settle(bothTexts(newerText, description))"
+						@click="settle(shown => bothTexts(shown, description))"
 					>
 						{{ $t('task.description.keepBoth') }}
 					</XButton>
 					<XButton
 						variant="secondary"
 						:shadow="false"
-						@click="settle(description)"
+						@click="settle(() => description)"
 					>
 						{{ $t('task.description.keepMine') }}
 					</XButton>
 					<XButton
 						variant="secondary"
 						:shadow="false"
-						@click="settle(newerText)"
+						@click="keepSaved"
 					>
 						{{ $t('task.description.keepSaved') }}
 					</XButton>
@@ -103,6 +103,7 @@
 import {ref, computed, nextTick, watch, onBeforeUnmount, useTemplateRef} from 'vue'
 import {onBeforeRouteLeave} from 'vue-router'
 import {useI18n} from 'vue-i18n'
+import {useQueryClient} from '@tanstack/vue-query'
 
 import CustomTransition from '@/components/misc/CustomTransition.vue'
 import Message from '@/components/misc/Message.vue'
@@ -110,6 +111,7 @@ import Editor from '@/components/input/AsyncEditor'
 
 import {
 	clearEditorDraft,
+	deleteDraftsOfUnknownPeople,
 	loadEditorDraft,
 	loadEditorDraftBase,
 	saveEditorDraft,
@@ -125,6 +127,8 @@ import type {Task as ITask} from '@/client/generated'
 import {useUploadAttachmentsMutation} from '@/client/queries/attachments'
 import {newerDescriptionFromError} from '@/client/queries/taskConflict'
 import {useUpdateTaskMutation} from '@/client/queries/taskMutations'
+import {taskKeys} from '@/client/queries/tasks'
+import {useAuthStore} from '@/stores/auth'
 
 const props = defineProps<{
 	modelValue: ITask,
@@ -135,10 +139,14 @@ const emit = defineEmits<{
 	'update:modelValue': [value: ITask]
 }>()
 
+const authStore = useAuthStore()
+const queryClient = useQueryClient()
+
 const description = ref<string>('')
 // Until the server has the text on the screen, also while it is on its way.
 const hasChanges = ref(false)
-const descriptionStorageKey = computed(() => `task-description-${props.modelValue.id}`)
+const descriptionStorageKey = computed(() => `task-description-${authStore.identityKey}-${props.modelValue.id}`)
+deleteDraftsOfUnknownPeople()
 
 // The newest text known to be stored.
 let stored = ''
@@ -324,17 +332,38 @@ function discard() {
 	}
 }
 
-// The person has seen both texts and takes this one.
-function settle(text: string) {
+function takeStored() {
 	base = stored
 	newerText.value = null
-	description.value = text
-	if (text === stored) {
-		hasChanges.value = false
-		unanswered.clear()
-		clearEditorDraft(descriptionStorageKey.value)
+	description.value = stored
+	hasChanges.value = false
+	unanswered.clear()
+	clearEditorDraft(descriptionStorageKey.value)
+}
+
+// Sends nothing, so it can take what is stored by now, also when that is newer than the text on the screen.
+function keepSaved() {
+	takeStored()
+	return queryClient.invalidateQueries({queryKey: [...taskKeys.details, props.modelValue.id]})
+}
+
+// The person takes a text made with the stored one on the screen.
+function settle(choose: (shown: string) => string) {
+	const shown = newerText.value
+	if (shown === null) return
+	// The task was loaded again behind the message. Nobody has seen that text yet, so it is not theirs to replace.
+	if (shown !== stored) {
+		showNewerText(stored)
 		return
 	}
+	const text = choose(shown)
+	if (text === stored) {
+		takeStored()
+		return
+	}
+	base = shown
+	newerText.value = null
+	description.value = text
 	saveEditorDraft(descriptionStorageKey.value, text)
 	saveEditorDraftBase(descriptionStorageKey.value, base)
 	return save()

@@ -67,6 +67,19 @@ export function clearEditorDraft(storageKey: string, saved?: string) {
 }
 
 /**
+ * Delete the drafts of task descriptions from before they said whose they are. Nobody can tell who may read them.
+ */
+export function deleteDraftsOfUnknownPeople() {
+	try {
+		Object.keys(localStorage)
+			.filter(key => /^editorDraft(Base)?-task-description-\d+$/.test(key))
+			.forEach(key => localStorage.removeItem(key))
+	} catch (error) {
+		console.warn('Failed to delete old editor drafts:', error)
+	}
+}
+
+/**
  * Remember which stored text the draft was typed on, to notice later that the stored one is newer
  */
 export function saveEditorDraftBase(storageKey: string, base: string) {

@@ -124,6 +124,36 @@ describe('TipTap draft restore', {timeout: 20_000}, () => {
 		expect(wrapper.find('.tiptap__unsaved').exists()).toBe(true)
 	})
 
+	it.each([
+		['typed on', '<p>typed and more</p>', false],
+		['typed on in the middle', '<p>typed</p><p>new</p><p>twice and more</p>', false],
+		['replaced', '<p>something else</p>', true],
+	])('offers after an Escape that threw nothing away only what is gone: %s', async (_how, text, isOffered) => {
+		// The parent keeps the text, as the task description does while it shows two texts.
+		const draft = text.includes('twice') ? '<p>typed</p><p>twice</p>' : '<p>typed</p>'
+		const wrapper = mountWithDraft(draft, draft, {enableDiscardShortcut: true})
+		await flushPromises()
+		await button(wrapper, 'Edit').trigger('click')
+		await type(wrapper, text)
+
+		await wrapper.get('.ProseMirror').trigger('keydown', {key: 'Escape'})
+		await flushPromises()
+
+		expect(wrapper.findComponent(TipTap).props('modelValue')).toBe(text)
+		expect(wrapper.find('.tiptap__unsaved').exists()).toBe(isOffered)
+	})
+
+	it('goes on offering what was offered before an Escape that threw nothing away', async () => {
+		// All its words are in the saved text, but it was never brought back.
+		const wrapper = mountWithDraft('<p>one</p>', '<p>one two</p>', {enableDiscardShortcut: true})
+		await flushPromises()
+		await button(wrapper, 'Edit').trigger('click')
+		await wrapper.get('.ProseMirror').trigger('keydown', {key: 'Escape'})
+		await flushPromises()
+
+		expect(wrapper.find('.tiptap__unsaved').exists()).toBe(true)
+	})
+
 	it('throws an offered draft away', async () => {
 		const wrapper = mountWithDraft('<p>typed</p>', '<p>saved</p>')
 		await flushPromises()
