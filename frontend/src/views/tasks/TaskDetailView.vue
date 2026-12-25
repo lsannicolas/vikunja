@@ -4,12 +4,12 @@
 		tabindex="-1"
 		class="loader-container task-view-container"
 		:class="{
-			'is-loading': taskBusy || (!visible && !hasTrashNotice),
+			'is-loading': taskBusy || (!visible && !hasTrashNotice && !loadFailed),
 			'is-modal': isModal,
 		}"
 	>
 		<div
-			v-if="hasTrashNotice"
+			v-if="hasTrashNotice || loadFailed"
 			class="task-view"
 		>
 			<BaseButton
@@ -28,6 +28,15 @@
 				v-else-if="trashedProject"
 				:in-trash="trashedProject"
 			/>
+			<Nothing
+				v-else
+				role="alert"
+			>
+				{{ $t('task.detail.loadFailed') }}
+				<ButtonLink @click="taskQuery.refetch()">
+					{{ $t('project.kanban.retry') }}
+				</ButtonLink>
+			</Nothing>
 		</div>
 		<!-- Removing everything until the task is loaded to prevent empty initialization of other components -->
 		<div
@@ -164,13 +173,13 @@
 										:choose-date-label="$t('task.detail.chooseDueDate')"
 										:title="$t('task.attributes.dueDate')"
 										:disabled="taskBusy || !canWrite"
-										@closeOnChange="saveTask()"
+										@closeOnChange="saveTask({due_date: task.due_date})"
 									/>
 									<BaseButton
 										v-if="task.due_date && canWrite"
 										class="remove"
 										:aria-label="$t('task.detail.removeDueDate')"
-										@click="() => {task.due_date = '';saveTask()}"
+										@click="saveTask({due_date: ''})"
 									>
 										<span class="icon is-small">
 											<Icon icon="times" />
@@ -220,13 +229,13 @@
 										:choose-date-label="$t('task.detail.chooseStartDate')"
 										:title="$t('task.attributes.startDate')"
 										:disabled="taskBusy || !canWrite"
-										@closeOnChange="saveTask()"
+										@closeOnChange="saveTask({start_date: task.start_date})"
 									/>
 									<BaseButton
 										v-if="task.start_date && canWrite"
 										class="remove"
 										:aria-label="$t('task.detail.removeStartDate')"
-										@click="() => {task.start_date = '';saveTask()}"
+										@click="saveTask({start_date: ''})"
 									>
 										<span class="icon is-small">
 											<Icon icon="times" />
@@ -255,13 +264,13 @@
 										:choose-date-label="$t('task.detail.chooseEndDate')"
 										:title="$t('task.attributes.endDate')"
 										:disabled="taskBusy || !canWrite"
-										@closeOnChange="saveTask()"
+										@closeOnChange="saveTask({end_date: task.end_date})"
 									/>
 									<BaseButton
 										v-if="task.end_date && canWrite"
 										class="remove"
 										:aria-label="$t('task.detail.removeEndDate')"
-										@click="() => {task.end_date = '';saveTask()}"
+										@click="saveTask({end_date: ''})"
 									>
 										<span class="icon is-small">
 											<Icon icon="times" />
@@ -288,7 +297,7 @@
 									v-model="task.reminders"
 									:default-relative-to="remindersDefaultRelativeTo"
 									:disabled="!canWrite"
-									@update:modelValue="saveTask()"
+									@update:modelValue="saveTask({reminders: task.reminders})"
 								/>
 							</div>
 						</CustomTransition>
@@ -321,7 +330,7 @@
 									:ref="e => setFieldRef('repeatAfter', e)"
 									:model-value="task"
 									:disabled="!canWrite"
-									@update:modelValue="saveTask($event)"
+									@update:modelValue="setRepeat"
 								/>
 							</div>
 						</CustomTransition>
@@ -342,7 +351,7 @@
 									:ref="e => setFieldRef('color', e)"
 									v-model="taskColor"
 									menu-position="bottom"
-									@update:modelValue="saveTask()"
+									@update:modelValue="saveTask({hex_color: taskColor})"
 								/>
 							</div>
 						</CustomTransition>
@@ -665,10 +674,11 @@ import {useRouter, useRoute, type RouteLocation, onBeforeRouteLeave} from 'vue-r
 import {useI18n} from 'vue-i18n'
 import {unrefElement, useDebounceFn, useElementSize, useIntersectionObserver, useMutationObserver} from '@vueuse/core'
 import {klona} from 'klona/lite'
+import isEqual from 'fast-deep-equal'
 
 import {useTask} from '@/composables/useTask'
 import {getHexColor} from '@/helpers/task'
-import {createTaskDraft, mergeTask} from '@/helpers/task'
+import {createTaskDraft} from '@/helpers/task'
 
 import type {Task as ITask} from '@/client/generated'
 import type {ProjectResponse} from '@/client/queries/projects'
@@ -679,6 +689,8 @@ import {PRO_FEATURE} from '@/constants/proFeatures'
 import {SHORTCUTS} from '@/constants/shortcuts'
 
 import BaseButton from '@/components/base/BaseButton.vue'
+import ButtonLink from '@/components/misc/ButtonLink.vue'
+import Nothing from '@/components/misc/Nothing.vue'
 
 // partials
 import Attachments from '@/components/tasks/partials/Attachments.vue'
@@ -784,24 +796,52 @@ const taskQuery = useTask(
 )
 const task = ref(createTaskDraft())
 
+const DRAFT_FIELDS = [
+	'priority',
+	'percent_done',
+	'due_date',
+	'start_date',
+	'end_date',
+	'reminders',
+	'repeat_after',
+	'repeat_mode',
+	'hex_color',
+] as const satisfies readonly (keyof ITask)[]
+
+function draftOf(loaded: ITask) {
+	return createTaskDraft(klona(loaded))
+}
+
+function pickDraftFields(source: ITask, pick: (field: typeof DRAFT_FIELDS[number]) => boolean): Partial<ITask> {
+	return Object.fromEntries(DRAFT_FIELDS.filter(pick).map(field => [field, source[field]]))
+}
+
+const shownDraft = (): ITask => ({
+	...task.value,
+	hex_color: taskColor.value,
+})
+
+// What the person changed in the draft since the task was loaded.
+function changesSince(loaded: ITask) {
+	const base = draftOf(loaded)
+	const shown = shownDraft()
+	return pickDraftFields(shown, field => !isEqual(shown[field], base[field]))
+}
+
+function applyToDraft(fields: Partial<ITask>) {
+	Object.assign(task.value, klona(fields))
+	if (fields.hex_color !== undefined) taskColor.value = fields.hex_color
+}
+
 // Only fields edited here stay local; the rest follows the cache.
-function followServerFields(loaded: ITask) {
-	const {priority, percent_done, due_date, start_date, end_date, reminders, repeat_after, repeat_mode} = task.value
-	task.value = {
-		...createTaskDraft(klona(loaded)),
-		priority,
-		percent_done,
-		due_date,
-		start_date,
-		end_date,
-		reminders,
-		repeat_after,
-		repeat_mode,
-	}
+function followServerFields(loaded: ITask, previous: ITask) {
+	const edited = changesSince(previous)
+	seedTask(loaded)
+	applyToDraft(edited)
 }
 
 function seedTask(loaded: ITask) {
-	task.value = createTaskDraft(klona(loaded))
+	task.value = draftOf(loaded)
 	taskColor.value = task.value.hex_color ?? ''
 }
 
@@ -843,6 +883,7 @@ const trashedTask = computed(() => taskLoadError.value?.action === 'inTrash'
 const trashedProject = computed(() => taskLoadError.value?.action === 'projectInTrash'
 	? taskLoadError.value.inTrash
 	: null)
+const loadFailed = computed(() => !taskQuery.task.value && taskLoadError.value?.action === 'report')
 const hasTrashNotice = computed(() => trashedTask.value !== null || trashedProject.value !== null)
 const taskNotFound = computed(() => hasTrashNotice.value || taskLoadError.value?.action === 'notFound')
 const taskTitle = computed(() => {
@@ -1058,11 +1099,11 @@ function setActiveFields() {
 
 watch(taskQuery.task, async (loaded, previous) => {
 	if (!loaded) return
-	if (loaded.id !== previous?.id) {
+	if (!previous || loaded.id !== previous.id) {
 		seedTask(loaded)
 		setActiveFields()
 	} else {
-		followServerFields(loaded)
+		followServerFields(loaded, previous)
 	}
 	if (loaded.is_unread) markTaskRead.mutateAsync(loaded.id).catch(() => {})
 	if (lastProject.value) baseStore.setCurrentProjectIfNotSet(lastProject.value)
@@ -1079,7 +1120,6 @@ watch(taskLoadError, loadError => {
 			break
 		case 'report':
 			error(taskQuery.error.value)
-			visible.value = true
 			break
 	}
 })
@@ -1153,31 +1193,49 @@ function openAttachments() {
 	})
 }
 
-async function saveTask(
-	currentTask: ITask | null = null,
-	undoCallback?: () => void,
-) {
-	if (currentTask === null) {
-		currentTask = klona(task.value)
-	}
-
+async function saveTask(changes: Partial<ITask>, undoCallback?: () => void) {
 	if (!canWrite.value) {
 		return
 	}
 
-	currentTask.hex_color = taskColor.value
+	const id = task.value.id
+	const next = {
+		...task.value,
+		...changes,
+	}
 
 	// If no end date is being set, but a start date and due date,
 	// use the due date as the end date
 	if (
-		!parseDateOrNull(currentTask.end_date) &&
-		Boolean(parseDateOrNull(currentTask.start_date)) &&
-		Boolean(parseDateOrNull(currentTask.due_date))
+		(['due_date', 'start_date', 'end_date'] as const).some(field => field in changes) &&
+		!parseDateOrNull(next.end_date) &&
+		Boolean(parseDateOrNull(next.start_date)) &&
+		Boolean(parseDateOrNull(next.due_date))
 	) {
-		currentTask.end_date = currentTask.due_date
+		changes = {
+			...changes,
+			end_date: next.due_date,
+		}
 	}
 
-	seedTask(mergeTask(task.value, await updateTask.mutateAsync({...currentTask, id: currentTask.id!})))
+	const sent = pickDraftFields(changes, field => field in changes)
+	applyToDraft(sent)
+
+	let stored: ITask | undefined
+	try {
+		stored = await updateTask.mutateAsync({
+			...changes,
+			id,
+		})
+	} finally {
+		// Show what the server holds now, also after a failure, unless the person went on editing meanwhile.
+		const held = stored ?? taskQuery.task.value
+		if (held && task.value.id === id) {
+			const shown = shownDraft()
+			applyToDraft(pickDraftFields(draftOf(held), field => field in sent && isEqual(shown[field], sent[field])))
+		}
+	}
+	await nextTick()
 	setActiveFields()
 
 	let actions: MessageAction[] = []
@@ -1193,7 +1251,7 @@ async function saveTask(
 useTaskDetailShortcuts({
 	task: () => task.value,
 	taskTitle: () => taskTitle.value,
-	onSave: saveTask,
+	onSave: () => saveTask(taskQuery.task.value ? changesSince(taskQuery.task.value) : {}),
 	onDoneAndBack: markDoneAndGoBack,
 })
 
@@ -1233,19 +1291,13 @@ async function toggleTaskDone() {
 		return
 	}
 
-	const newTask = {
-		...task.value,
-		done: !task.value.done,
-	}
+	const done = !task.value.done
 
-	if (newTask.done) {
+	if (done) {
 		playPopSound()
 	}
 
-	await saveTask(
-		newTask,
-		toggleTaskDone,
-	)
+	await saveTask({done}, toggleTaskDone)
 }
 
 async function markDoneAndGoBack() {
@@ -1275,10 +1327,7 @@ async function changeProject(project: ProjectResponse | null) {
 	if (project === null) {
 		return
 	}
-	await saveTask({
-		...task.value,
-		project_id: project.id,
-	})
+	await saveTask({project_id: project.id})
 	baseStore.setCurrentProject(project)
 }
 
@@ -1302,28 +1351,26 @@ async function duplicateCurrentTask() {
 	}
 }
 
-async function setPriority(priority: number) {
-	const newTask: ITask = {
-		...task.value,
-		priority,
-	}
-
-	return saveTask(newTask)
+function setPriority(priority: number) {
+	return saveTask({priority})
 }
 
-async function setPercentDone(percentDone: number) {
-	const newTask: ITask = {
-		...task.value,
-		percent_done: percentDone,
-	}
-
-	return saveTask(newTask)
+function setPercentDone(percentDone: number) {
+	return saveTask({percent_done: percentDone})
 }
 
-async function removeRepeatAfter() {
-	task.value.repeat_after = 0
-	task.value.repeat_mode = TASK_REPEAT_MODES.REPEAT_MODE_DEFAULT
-	await saveTask()
+function setRepeat(repeat: ITask | undefined) {
+	return saveTask({
+		repeat_after: repeat?.repeat_after,
+		repeat_mode: repeat?.repeat_mode,
+	})
+}
+
+function removeRepeatAfter() {
+	return saveTask({
+		repeat_after: 0,
+		repeat_mode: TASK_REPEAT_MODES.REPEAT_MODE_DEFAULT,
+	})
 }
 
 function setRelatedTasksActive() {

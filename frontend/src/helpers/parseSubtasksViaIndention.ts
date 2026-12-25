@@ -3,6 +3,8 @@ import {getProjectFromPrefix, PrefixMode} from '@/modules/quickAddMagic'
 export interface TaskWithParent {
 	title: string,
 	parent: string | null,
+	/** The line of the parent. Titles can repeat, so only this tells two parents apart. */
+	parentIndex: number | null,
 	project: string | null,
 }
 
@@ -47,6 +49,7 @@ export function parseSubtasksViaIndention(taskTitles: string, prefixMode: Prefix
 		const task: TaskWithParent = {
 			title: cleanupTitle(title),
 			parent: null,
+			parentIndex: null,
 			project: null,
 		}
 
@@ -64,7 +67,8 @@ export function parseSubtasksViaIndention(taskTitles: string, prefixMode: Prefix
 			let pi = 1
 			let parentSpaces: number
 			do {
-				task.parent = cleanupTitle(titles[index - pi])
+				task.parentIndex = index - pi
+				task.parent = cleanupTitle(titles[task.parentIndex])
 				pi++
 				const parentMatched = spaceRegex.exec(task.parent)
 				parentSpaces = parentMatched ? parentMatched[0].length : 0

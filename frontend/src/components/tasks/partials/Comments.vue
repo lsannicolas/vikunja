@@ -112,10 +112,7 @@
 						:project-id="projectId"
 						initial-mode="preview"
 						@update:modelValue="value => changeComment(c, value)"
-						@save="() => {
-							captureEditDraft(c)
-							editComment(taskId)
-						}"
+						@save="saveComment(taskId, c.id, commentDrafts[c.id] ?? c.comment)"
 					/>
 					<Reactions 
 						:model-value="c.reactions"
@@ -168,9 +165,7 @@
 								ref="newCommentEditor"
 								v-model="newCommentText"
 								:class="{
-									'is-loading':
-										showLoading &&
-										!isCommentEdit,
+									'is-loading': showLoading && creating,
 								}"
 								:upload-callback="attachmentUpload"
 								:placeholder="$t('task.comment.placeholder')"
@@ -182,7 +177,7 @@
 						</div>
 						<div class="field">
 							<XButton
-								:loading="loading && !isCommentEdit"
+								:loading="creating"
 								:aria-disabled="newCommentText === '' || creating"
 								@click="addComment()"
 							>
@@ -283,9 +278,6 @@ const commentDrafts = ref<Record<number, string>>({})
 
 const showDeleteModal = ref(false)
 const commentToDelete = ref<number | null>(null)
-
-const isCommentEdit = ref(false)
-const commentEdit = ref<CommentResponse | null>(null)
 
 const newCommentText = ref('')
 
@@ -411,12 +403,11 @@ async function toggleSortOrder() {
 }
 
 watch(() => props.taskId, (_taskId, previousTaskId) => {
-	// Reads the pending draft, so it has to run before the resets below drop it.
-	flushPendingEdit(previousTaskId)
+	// Reads the drafts, so it has to run before the resets below drop them.
+	saveCommentDrafts(previousTaskId)
 	currentPage.value = 1
 	newCommentText.value = ''
 	commentDrafts.value = {}
-	commentEdit.value = null
 	commentToDelete.value = null
 	showDeleteModal.value = false
 })
@@ -428,15 +419,14 @@ async function addComment() {
 	if (!newCommentText.value || creating.value) return
 	const taskId = props.taskId
 	const text = newCommentText.value
+	const storageKey = commentStorageKey.value
 	creating.value = true
 	try {
 		await createMutation.mutateAsync({taskId, comment: text})
+		clearEditorDraft(storageKey, text)
 		if (props.taskId !== taskId) return
 		currentPage.value = commentSortOrder.value === 'desc' ? 1 : Math.max(1, totalPages.value)
-		if (newCommentText.value === text) {
-			newCommentText.value = ''
-			clearEditorDraft(commentStorageKey.value)
-		}
+		if (newCommentText.value === text) newCommentText.value = ''
 		if (commentSortOrder.value === 'desc') commentsRef.value?.scrollIntoView({behavior: 'smooth', block: 'start'})
 	} catch {
 		return
@@ -445,15 +435,10 @@ async function addComment() {
 	}
 }
 
-function captureEditDraft(comment: CommentResponse) {
-	isCommentEdit.value = true
-	commentEdit.value = {...comment, comment: commentDrafts.value[comment.id] ?? comment.comment}
-}
-
 function changeComment(comment: CommentResponse, text: string) {
 	commentDrafts.value[comment.id] = text
-	captureEditDraft(comment)
-	editCommentWithDelay()
+	cancelDelayedSave(comment.id)
+	delayedSaves.set(comment.id, setTimeout(() => saveComment(props.taskId, comment.id, text), 5000))
 }
 
 function toggleDelete(id: number) {
@@ -461,50 +446,41 @@ function toggleDelete(id: number) {
 	showDeleteModal.value = true
 }
 
-const changeTimeout = ref<ReturnType<typeof setTimeout> | null>(null)
+// One timer per comment: editing a second comment must not drop the save of the first.
+const delayedSaves = new Map<number, ReturnType<typeof setTimeout>>()
 let savedTimeout: ReturnType<typeof setTimeout> | undefined
 onBeforeUnmount(() => {
-	flushPendingEdit(props.taskId)
+	saveCommentDrafts(props.taskId)
 	clearTimeout(savedTimeout)
 })
 
-function cancelPendingEdit() {
-	if (changeTimeout.value === null) return
-	clearTimeout(changeTimeout.value)
-	changeTimeout.value = null
+function cancelDelayedSave(id: number) {
+	clearTimeout(delayedSaves.get(id))
+	delayedSaves.delete(id)
 }
 
-function flushPendingEdit(taskId: number) {
-	if (changeTimeout.value === null) return
-	cancelPendingEdit()
-	void editComment(taskId)
-}
-
-function editCommentWithDelay() {
-	cancelPendingEdit()
-	changeTimeout.value = setTimeout(() => editComment(props.taskId), 5000)
-}
-
-async function editComment(taskId: number) {
-	const draft = commentEdit.value
-	if (!draft?.comment) {
-		isCommentEdit.value = false
-		return
+// Every comment that still has a draft was not saved yet, also when a save of it failed.
+function saveCommentDrafts(taskId: number) {
+	for (const [id, text] of Object.entries(commentDrafts.value)) {
+		void saveComment(taskId, Number(id), text)
 	}
-	cancelPendingEdit()
-	saving.value = draft.id
+}
+
+async function saveComment(taskId: number, id: number, text: string) {
+	cancelDelayedSave(id)
+	if (!text) return
+	saving.value = id
 	try {
-		await updateMutation.mutateAsync({taskId, id: draft.id, comment: draft.comment})
+		await updateMutation.mutateAsync({taskId, id, comment: text})
 		if (props.taskId !== taskId) return
-		if (commentDrafts.value[draft.id] === draft.comment) delete commentDrafts.value[draft.id]
-		saved.value = draft.id
+		if (commentDrafts.value[id] === text) delete commentDrafts.value[id]
+		saved.value = id
 		clearTimeout(savedTimeout)
 		savedTimeout = setTimeout(() => { saved.value = null }, 2000)
 	} catch {
 		return
 	} finally {
-		isCommentEdit.value = false
-		saving.value = null
+		if (saving.value === id) saving.value = null
 	}
 }
 
@@ -516,6 +492,8 @@ async function deleteComment(id: number | null) {
 	} catch {
 		return
 	}
+	cancelDelayedSave(id)
+	delete commentDrafts.value[id]
 	if (props.taskId === taskId && commentToDelete.value === id) {
 		showDeleteModal.value = false
 		commentToDelete.value = null

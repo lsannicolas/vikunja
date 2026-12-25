@@ -1,3 +1,4 @@
+import isEqual from 'fast-deep-equal'
 import type {Bucket, ProjectView, Task, TaskReminder, User} from '@/client/generated'
 import {REPEAT_TYPES, type IRepeatAfter} from '@/types/IRepeatAfter'
 import {TASK_REPEAT_MODES} from '@/types/IRepeatMode'
@@ -77,6 +78,21 @@ export function mergeTask(task: Task, updated: Task): Task {
 		related_tasks: updated.related_tasks ?? task.related_tasks,
 		reactions: updated.reactions ?? task.reactions,
 		created_by: updated.created_by ?? task.created_by,
+	}
+}
+
+const uncheckAll = (html = '') => html.replace(/(data-checked=")true(")/g, '$1false$2').replace(/\s+checked(="[^"]*")?/g, '')
+
+// Completing a repeating task moves its dates and unticks its checklist. Returns the values that bring those back,
+// without the description when someone wrote in it meanwhile.
+export function undoRepeat(before: Task, after: Task): Partial<Task> {
+	const moved = (['due_date', 'start_date', 'end_date', 'reminders'] as const)
+		.filter(field => !isEqual(before[field], after[field]))
+	return {
+		...Object.fromEntries(moved.map(field => [field, before[field]])),
+		...(before.description !== after.description && uncheckAll(before.description) === uncheckAll(after.description)
+			? {description: before.description}
+			: {}),
 	}
 }
 

@@ -571,6 +571,7 @@
       "add": "Add",
       "addPlaceholder": "Add a task…",
       "empty": "This project is currently empty.",
+      "loadFailed": "This list did not load.",
       "newTaskCta": "Create a task.",
       "editTask": "Edit Task",
       "sort": "Sort"
@@ -1012,6 +1013,9 @@
       "taskListTooltip": "Track tasks with a to-do list.",
       "undo": "Undo",
       "redo": "Redo",
+      "unsavedText": "Some text you typed here was not saved.",
+      "unsavedTextRestore": "Bring it back",
+      "unsavedTextDiscard": "Throw it away",
       "placeholder": "Type some text or hit '/' to see more options…",
       "table": {
         "title": "Table",
@@ -1142,6 +1146,7 @@
       "savedFilterIgnored": "Your saved homepage filter is not applied while viewing tasks by label."
     },
     "detail": {
+      "loadFailed": "This task did not load.",
       "chooseDueDate": "Click here to set a due date",
       "chooseStartDate": "Click here to set a start date",
       "chooseEndDate": "Click here to set an end date",

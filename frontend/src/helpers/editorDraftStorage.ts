@@ -44,9 +44,10 @@ export function loadEditorDraft(storageKey: string): string | null {
 }
 
 /**
- * Clear editor content from local storage
+ * Clear editor content from local storage. With `saved`, only when the draft is
+ * still that text: what was typed since is not saved yet.
  */
-export function clearEditorDraft(storageKey: string) {
+export function clearEditorDraft(storageKey: string, saved?: string) {
 	if (!storageKey) {
 		return
 	}
@@ -54,6 +55,9 @@ export function clearEditorDraft(storageKey: string) {
 	const key = `${STORAGE_KEY_PREFIX}-${storageKey}`
 	
 	try {
+		if (saved !== undefined && localStorage.getItem(key) !== saved) {
+			return
+		}
 		localStorage.removeItem(key)
 	} catch (error) {
 		console.warn('Failed to clear editor draft:', error)

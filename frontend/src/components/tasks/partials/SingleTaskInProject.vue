@@ -219,7 +219,7 @@ const subtaskTreeKey: InjectionKey<{expandedTaskIds: Set<number>, depth: number}
 import {ref, watch, onMounted, onBeforeUnmount, computed, inject, provide} from 'vue'
 import {useI18n} from 'vue-i18n'
 
-import {getHexColor} from '@/helpers/task'
+import {getHexColor, undoRepeat} from '@/helpers/task'
 import type {Task as ITask} from '@/client/generated'
 
 import PriorityLabel from '@/components/tasks/partials/PriorityLabel.vue'
@@ -351,16 +351,19 @@ const isOverdue = computed(() => (
 ))
 
 let oldTask: ITask
+let completedTask: ITask | undefined
 
 async function markAsDone(checked: boolean, wasReverted: boolean = false) {
-	if (!wasReverted) oldTask = {...task.value}
+	if (!wasReverted) {
+		oldTask = {...task.value}
+		completedTask = undefined
+	}
 
 	// Fire the request immediately and with the intended done value snapshotted, so a re-render or
 	// teardown during the animation delay can neither drop the save nor make it send a stale state.
-	const source = wasReverted && isRepeating.value ? oldTask : task.value
 	const updatePromise = updateTask.mutateAsync({
-		...source,
-		id: source.id!,
+		...(wasReverted && isRepeating.value && completedTask ? undoRepeat(oldTask, completedTask) : {}),
+		id: task.value.id!,
 		done: checked,
 	}).catch(() => undefined)
 
@@ -373,6 +376,7 @@ async function markAsDone(checked: boolean, wasReverted: boolean = false) {
 		if (wasReverted) {
 			return
 		}
+		completedTask = newTask
 
 		if (checked) {
 			playPopSound()

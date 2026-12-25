@@ -29,6 +29,8 @@ vi.mock('@/i18n/lang/en.json', () => ({default: {}}))
 
 import {ApiError} from '@/client/problem'
 import BaseButton from '@/components/base/BaseButton.vue'
+import ButtonLink from '@/components/misc/ButtonLink.vue'
+import Nothing from '@/components/misc/Nothing.vue'
 import ProjectInTrashNotice from '@/components/project/ProjectInTrashNotice.vue'
 import TaskInTrashNotice from '@/components/tasks/partials/TaskInTrashNotice.vue'
 import {mapTaskEverywhere} from '@/client/queries/taskCache'
@@ -86,8 +88,9 @@ async function mountDetail(taskId = 1, visited: RouteLocationRaw[] = [], backdro
 		global: {
 			plugins: [createPinia(), router, [VueQueryPlugin, {queryClient}]],
 			mocks: {$t: (key: string) => key},
-			stubs: {Icon: true, XButton: true, Modal: true, CustomTransition: {template: '<div><slot/></div>'}},
+			stubs: {Icon: true, XButton: true, Modal: true, CustomTransition: {template: '<div><slot/></div>'}, Nothing: {template: '<p><slot/></p>'}},
 			directives: {tooltip: () => {}, cy: () => {}, shortcut: () => {}},
+			config: {errorHandler: cause => message.error(cause)},
 		},
 	})
 	await flushPromises()
@@ -137,6 +140,47 @@ describe('TaskDetailView draft', () => {
 
 		expect(sdk.patchTasksRead).toHaveBeenCalledOnce()
 		expect(wrapper.findAllComponents(Datepicker)[0]?.props('modelValue')).toEqual(new Date('2024-03-03T10:00:00Z'))
+	})
+
+	it('sends only the changed field and shows what someone else saved meanwhile', async () => {
+		const wrapper = await mountDetail()
+		mapTaskEverywhere(queryClient, 1, task => ({...task, due_date: '2024-05-05T10:00:00Z'}))
+		await flushPromises()
+		expect(dueDatePicker(wrapper).props('modelValue')).toEqual(new Date('2024-05-05T10:00:00Z'))
+
+		wrapper.findComponent(PercentDoneSelect).vm.$emit('update:modelValue', 0.9)
+		await flushPromises()
+
+		expect(sdk.patchTasksRead).toHaveBeenCalledOnce()
+		expect(sdk.patchTasksRead.mock.calls[0]![0].body).toEqual([{op: 'add', path: '/percent_done', value: 0.9}])
+	})
+
+	it('puts the saved value back when a save fails', async () => {
+		sdk.patchTasksRead.mockRejectedValue(new Error('Failed to fetch'))
+		const wrapper = await mountDetail()
+
+		wrapper.findComponent(PercentDoneSelect).vm.$emit('update:modelValue', 0.9)
+		dueDatePicker(wrapper).vm.$emit('update:modelValue', new Date('2024-02-02T10:00:00Z'))
+		dueDatePicker(wrapper).vm.$emit('closeOnChange')
+		await flushPromises()
+
+		expect(sdk.patchTasksRead).toHaveBeenCalledTimes(2)
+		expect(wrapper.findComponent(PercentDoneSelect).props('modelValue')).toBe(0.25)
+		expect(dueDatePicker(wrapper).props('modelValue')).toEqual(new Date('2024-01-01T10:00:00Z'))
+	})
+
+	it('offers another try instead of a blank task when the task did not load', async () => {
+		sdk.tasksRead.mockRejectedValueOnce(new Error('Failed to fetch'))
+		const wrapper = await mountDetail()
+		const notice = wrapper.findComponent(Nothing)
+		expect(notice.exists()).toBe(true)
+		expect(wrapper.findComponent(PercentDoneSelect).exists()).toBe(false)
+
+		notice.findComponent(ButtonLink).vm.$emit('click')
+		await flushPromises()
+
+		expect(wrapper.findComponent(Nothing).exists()).toBe(false)
+		expect(dueDatePicker(wrapper).exists()).toBe(true)
 	})
 })
 

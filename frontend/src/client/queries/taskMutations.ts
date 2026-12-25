@@ -2,6 +2,7 @@ import {useMutation, type QueryClient} from '@tanstack/vue-query'
 import {
 	tasksCreate,
 	patchTasksRead,
+	tasksRead,
 	tasksDelete,
 	tasksBulkCreate,
 	tasksDuplicate,
@@ -85,6 +86,18 @@ function taskPatchBody(task: Task): JsonPatchOp[] {
 	return Object.entries(taskWriteBody(task)).map(([field, value]) => ({op: 'add', path: `/${field}`, value}))
 }
 
+async function patchTask(id: number, changes: Task): Promise<Task> {
+	const {data, error, response} = await patchTasksRead({
+		path: {task: id},
+		body: taskPatchBody(changes),
+		throwOnError: false,
+	})
+	// An empty 304: the task already is what the patch asks for, so someone else was faster.
+	if (response?.status === 304) return (await tasksRead({path: {task: id}})).data
+	if (data === undefined) throw error
+	return data
+}
+
 function reconcileDoneBuckets(client: QueryClient, task: TaskResponse) {
 	const handled = new Set<number>()
 	for (const [key, board] of client.getQueriesData<BoardData>({queryKey: kanbanKeys.all})) {
@@ -159,10 +172,8 @@ export function createTaskMutationOptions() {
 
 export function updateTaskMutationOptions(optimistic = false) {
 	return contextMutationOptions({
-		mutationFn: async (task: Task & Required<Pick<Task, 'id'>>) => (await patchTasksRead({
-			path: {task: task.id},
-			body: taskPatchBody(task),
-		})).data,
+		// Pass only what the person changed: every other field in here overwrites what an agent or another tab saved.
+		mutationFn: (task: Task & Required<Pick<Task, 'id'>>) => patchTask(task.id, task),
 		optimistic: optimistic ? {
 			queryKeys: ({id}, client) => taskQueryKeys(client, id),
 			update: (task, client) => replaceTaskEverywhere(client, task),
@@ -233,10 +244,8 @@ export function duplicateTaskMutationOptions() {
 
 export function favoriteTaskMutationOptions() {
 	return contextMutationOptions({
-		mutationFn: async (task: Task & Required<Pick<Task, 'id'>>) => (await patchTasksRead({
-			path: {task: task.id},
-			body: taskPatchBody({is_favorite: !task.is_favorite}),
-		})).data,
+		mutationFn: (task: Task & Required<Pick<Task, 'id'>>) =>
+			patchTask(task.id, {is_favorite: !task.is_favorite}),
 		optimistic: {
 			queryKeys: ({id}, client) => taskQueryKeys(client, id),
 			update: (task, client) => mapTaskEverywhere(client, task.id, current => ({

@@ -39,6 +39,7 @@ vi.mock('vue-i18n', async importOriginal => ({
 	useI18n: () => ({t: (key: string) => key}),
 }))
 
+import ButtonLink from '@/components/misc/ButtonLink.vue'
 import ProjectList from './ProjectList.vue'
 
 function makeTask(id: number, position: number): ITask {
@@ -63,6 +64,9 @@ async function mountList() {
 			mocks: {$t: (key: string) => key},
 			stubs: {
 				ProjectWrapper: {template: '<div><slot name="default"/></div>'},
+				Card: {template: '<div><slot/></div>'},
+				Nothing: {template: '<p><slot/></p>'},
+				ButtonLink: {template: '<button><slot/></button>'},
 			},
 		},
 	})
@@ -119,6 +123,19 @@ describe('ProjectList', () => {
 			path: {task: 3},
 			body: {position: 175, project_view_id: 10},
 		}))
+	})
+
+	it('says that the list did not load, not that it is empty', async () => {
+		sdk.projectViewTasksList.mockRejectedValueOnce(new Error('Failed to fetch'))
+		const wrapper = await mountList()
+		expect(wrapper.text()).toContain('project.list.loadFailed')
+		expect(wrapper.text()).not.toContain('project.list.empty')
+
+		wrapper.findComponent(ButtonLink).vm.$emit('click')
+		await flushPromises()
+
+		expect(wrapper.text()).not.toContain('project.list.loadFailed')
+		expect(wrapper.findComponent(draggable).exists()).toBe(true)
 	})
 
 	it('does nothing when the dropped task is gone', async () => {

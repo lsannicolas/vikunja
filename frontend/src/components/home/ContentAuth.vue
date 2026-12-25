@@ -198,7 +198,8 @@ onBeforeUnmount(() => {
 	display: flow-root;
 	z-index: 10;
 	position: relative;
-	padding: 1.5rem 0.5rem 0;
+	// The banners float over the page, so its end leaves room for them.
+	padding: 1.5rem 0.5rem var(--bottom-banners-end-height, 0);
 	// TODO refactor: DRY `transition-timing-function` with `./Navigation.vue`.
 	transition: margin-inline-start $transition-duration;
 
@@ -209,7 +210,7 @@ onBeforeUnmount(() => {
 	}
 
 	@media screen and (min-width: $tablet) {
-		padding: $navbar-height + 1.5rem 1.5rem 0 1.5rem;
+		padding: $navbar-height + 1.5rem 1.5rem var(--bottom-banners-end-height, 0) 1.5rem;
 	}
 
 	&.is-menu-enabled {

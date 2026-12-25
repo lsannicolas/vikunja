@@ -241,3 +241,31 @@ describe('table cell spans', () => {
 		expect(editor.getText()).toContain('x')
 	})
 })
+
+describe('text that arrives in one go', () => {
+	// What the browser does for a key, dictation or a text shortcut.
+	function type(editor: Editor, text: string) {
+		const {from, to} = editor.state.selection
+		const insert = () => editor.state.tr.insertText(text)
+		if (!editor.view.someProp('handleTextInput', handler => handler(editor.view, from, to, text, insert))) {
+			editor.view.dispatch(insert())
+		}
+	}
+
+	it.each([
+		'He said "yes"',
+		'the dogs\'',
+		'wait...',
+		'this is **bold**',
+	])('keeps %s', text => {
+		const {editor} = createEditor('')
+		type(editor, text)
+		expect(editor.getText()).toBe(text)
+	})
+
+	it('still curls quotes typed key by key', () => {
+		const {editor} = createEditor('')
+		for (const key of '"yes"') type(editor, key)
+		expect(editor.getText()).toBe('“yes”')
+	})
+})

@@ -161,6 +161,7 @@ const isEmpty = computed(() => isEditorContentEmpty(description.value))
 async function saveWithDelay() {
 	if (description.value === props.modelValue.description) {
 		hasChanges.value = false
+		clearEditorDraft(descriptionStorageKey.value)
 		if (changeTimeout.value !== null) {
 			clearTimeout(changeTimeout.value)
 		}
@@ -203,17 +204,16 @@ async function save() {
 	}
 	saved.value = false
 	saving.value = true
+	const text = description.value
+	const storageKey = descriptionStorageKey.value
 
 	try {
 		const updated = await updateTask.mutateAsync({
-			...props.modelValue,
 			id: props.modelValue.id!,
-			description: description.value,
+			description: text,
 		})
+		clearEditorDraft(storageKey, text)
 		emit('update:modelValue', updated)
-
-		// Clear draft from localStorage when saved successfully
-		clearEditorDraft(descriptionStorageKey.value)
 
 		saved.value = true
 	} catch (error) {

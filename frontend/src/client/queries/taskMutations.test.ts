@@ -34,6 +34,7 @@ const sdk = vi.hoisted(() => ({
 	tasksCreate: vi.fn(),
 	tasksDelete: vi.fn(),
 	tasksDuplicate: vi.fn(),
+	tasksRead: vi.fn(),
 	tasksPositionUpdate: vi.fn(),
 }))
 vi.mock('@/client/generated', () => sdk)
@@ -117,8 +118,25 @@ describe('task mutations', () => {
 		expect(sdk.patchTasksRead).toHaveBeenCalledWith({
 			path: {task: 1},
 			body: [{op: 'add', path: '/title', value: 'new'}],
+			throwOnError: false,
 		})
 		expect(client.getQueryData<Task>(taskKeys.detail(1))?.title).toBe('new')
+	})
+
+	it('reads the task when it already was what the save asks for', async () => {
+		sdk.patchTasksRead.mockResolvedValue({
+			data: undefined,
+			error: {},
+			response: {status: 304},
+		})
+		sdk.tasksRead.mockResolvedValue({data: {id: 1, title: 'server', done: true}})
+		const client = new QueryClient()
+
+		const saved = await client.getMutationCache()
+			.build(client, updateTaskMutationOptions())
+			.execute({id: 1, done: true})
+
+		expect(saved).toMatchObject({title: 'server', done: true})
 	})
 
 	it('addresses the delete endpoint by task id', async () => {

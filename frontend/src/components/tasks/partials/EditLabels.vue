@@ -117,7 +117,15 @@ async function addLabel(label: Label, showNotification = true) {
 		return
 	}
 
-	await addLabelMutation.mutateAsync({label: {...label, id: label.id!}, taskId: props.taskId})
+	try {
+		await addLabelMutation.mutateAsync({label: {...label, id: label.id!}, taskId: props.taskId})
+	} catch (e) {
+		// The picker shows the label before it is saved.
+		if (!props.modelValue?.some(({id}) => id === label.id)) {
+			labels.value = labels.value.filter(({id}) => id !== label.id)
+		}
+		throw e
+	}
 	labels.value = Array.from(new Map(labels.value.map(label => [label.id, label])).values())
 	if (showNotification) {
 		success({message: t('task.label.addSuccess')})

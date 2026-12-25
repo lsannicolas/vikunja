@@ -100,6 +100,19 @@
 				</div>
 			</BubbleMenu>
 
+			<Message
+				v-if="unsavedText !== null"
+				class="tiptap__unsaved d-print-none"
+			>
+				{{ $t('input.editor.unsavedText') }}
+				<ButtonLink @click="restoreUnsavedText">
+					{{ $t('input.editor.unsavedTextRestore') }}
+				</ButtonLink>
+				<ButtonLink @click="discardUnsavedText">
+					{{ $t('input.editor.unsavedTextDiscard') }}
+				</ButtonLink>
+			</Message>
+
 			<EditorContent
 				class="tiptap__editor"
 				data-user-content
@@ -206,6 +219,8 @@ import ImageLightbox from '@/components/misc/ImageLightbox.vue'
 
 import type {BottomAction, UploadCallback} from './types'
 import BaseButton from '@/components/base/BaseButton.vue'
+import ButtonLink from '@/components/misc/ButtonLink.vue'
+import Message from '@/components/misc/Message.vue'
 import XButton from '@/components/input/Button.vue'
 
 import {isEditorContentEmpty} from '@/helpers/editorContentEmpty'
@@ -408,11 +423,7 @@ function bubbleSave() {
 	bubbleNow()
 	lastSavedState = editor.value?.getHTML() ?? ''
 
-	// Clear draft from localStorage when saved
-	if (props.storageKey) {
-		clearEditorDraft(props.storageKey)
-	}
-
+	// The draft stays until the parent knows the save worked.
 	emit('save', lastSavedState)
 	if (isEditing.value) {
 		internalMode.value = 'preview'
@@ -642,7 +653,35 @@ onMounted(async () => {
 	}
 
 	setModeAndValue(modelValue.value)
+	findUnsavedText()
 })
+
+// Text a failed or interrupted save left behind. The stored text may be newer, so the person decides.
+const unsavedText = ref<string | null>(null)
+watch(() => props.storageKey, findUnsavedText, {flush: 'post'})
+
+function findUnsavedText() {
+	const draft = props.storageKey && props.isEditEnabled ? loadEditorDraft(props.storageKey) : null
+	unsavedText.value = draft === modelValue.value || draft === editor.value?.getHTML() ? null : draft
+}
+
+function restoreUnsavedText() {
+	if (unsavedText.value === null || !editor.value) return
+	editor.value.commands.setContent(parseEditorHTML(editor.value, unsavedText.value), {
+		...defaultSetContentOptions,
+		emitUpdate: false,
+	})
+	unsavedText.value = null
+	internalMode.value = 'edit'
+	bubbleNow()
+	editor.value.commands.focus('end')
+}
+
+function discardUnsavedText() {
+	// Typing since then has put a newer draft in its place.
+	if (unsavedText.value !== null) clearEditorDraft(props.storageKey, unsavedText.value)
+	unsavedText.value = null
+}
 
 onBeforeUnmount(() => {
 	if (props.editShortcut !== '') {

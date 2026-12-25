@@ -37,7 +37,16 @@
 						@tasksAdded="updateTaskList"
 					/>
 
-					<Nothing v-if="ctaVisible && tasks.length === 0 && !loading">
+					<Nothing
+						v-if="loadFailed && !loading"
+						role="alert"
+					>
+						{{ $t('project.list.loadFailed') }}
+						<ButtonLink @click="loadTasks()">
+							{{ $t('project.kanban.retry') }}
+						</ButtonLink>
+					</Nothing>
+					<Nothing v-else-if="ctaVisible && tasks.length === 0 && !loading">
 						{{ $t('project.list.empty') }}
 						<ButtonLink
 							v-if="canAdd"
@@ -151,6 +160,7 @@ const drag = ref(false)
 const {
 	tasks: allTasks,
 	loading,
+	loadFailed,
 	totalPages,
 	currentPage,
 	loadTasks,

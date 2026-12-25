@@ -152,6 +152,27 @@ const additionalLinkProtocols = [
 	'message',
 ]
 
+// Dictation and text shortcuts put in several characters at once. The input rules count back from the end of
+// what they match, so text that merely ends in a match ('said "yes"', 'wait...') was dropped. Put it in as it is.
+const WholeTextInput = Extension.create({
+	name: 'wholeTextInput',
+	// Before the input rules of every other extension.
+	priority: 10_000,
+
+	addProseMirrorPlugins() {
+		return [new Plugin({
+			key: new PluginKey('wholeTextInput'),
+			props: {
+				handleTextInput(view, _from, _to, text, defaultInsert) {
+					if (text.length < 2) return false
+					view.dispatch(defaultInsert())
+					return true
+				},
+			},
+		})]
+	},
+})
+
 export function createEditorExtensions(deps: EditorExtensionDeps): Extensions {
 	const {
 		t,
@@ -355,6 +376,7 @@ export function createEditorExtensions(deps: EditorExtensionDeps): Extensions {
 			},
 		}),
 		Typography,
+		WholeTextInput,
 		Subscript,
 		Superscript,
 		Underline,
