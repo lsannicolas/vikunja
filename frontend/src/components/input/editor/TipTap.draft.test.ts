@@ -9,7 +9,7 @@ import en from '@/i18n/lang/en.json'
 
 const i18n = createI18n({legacy: false, locale: 'en', messages: {en}})
 
-function mountWithDraft(draft: string, saved = '', showSave = false) {
+function mountWithDraft(draft: string, saved = '', attrs: Record<string, unknown> = {}) {
 	localStorage.setItem('editorDraft-task-comment-1', draft)
 	const text = ref(saved)
 	const Parent = defineComponent({
@@ -17,7 +17,7 @@ function mountWithDraft(draft: string, saved = '', showSave = false) {
 			modelValue: text.value,
 			'onUpdate:modelValue': (v: string) => { text.value = v },
 			storageKey: 'task-comment-1',
-			showSave,
+			...attrs,
 		}),
 	})
 	return mount(Parent, {
@@ -38,28 +38,32 @@ describe('TipTap draft restore', () => {
 		'<p>hello</p><p></p>',
 		'<p>a</p><ul><li><p>b</p></li></ul>',
 	])('stays in edit mode for %s', async draft => {
-		const wrapper = mountWithDraft(draft)
+		const wrapper = mountWithDraft(draft, '', {fillFromDraft: true})
 		await flushPromises()
 		await flushPromises()
 		expect(wrapper.find('.tiptap__editor-is-edit-enabled').exists()).toBe(true)
 	})
 
 	it('drops the grid of a table whose spans imply too many cells', async () => {
-		const wrapper = mountWithDraft('<table><tr><td colspan="100000000">x</td></tr></table>')
+		const wrapper = mountWithDraft('<table><tr><td colspan="100000000">x</td></tr></table>', '', {fillFromDraft: true})
 		await flushPromises()
 
 		expect(wrapper.find('table').exists()).toBe(false)
 		expect(wrapper.text()).toContain('x')
 	})
 
+	async function type(wrapper: VueWrapper, text: string) {
+		const {editor} = wrapper.get('.ProseMirror').element as HTMLElement & {editor: Editor}
+		editor.commands.setContent(text, {emitUpdate: true})
+		await flushPromises()
+	}
+
 	const button = (wrapper: VueWrapper, text: string) => wrapper.findAll('button').find(b => b.text() === text)!
 
 	it('keeps the draft when saving, since the save can still fail', async () => {
-		const wrapper = mountWithDraft('', '', true)
+		const wrapper = mountWithDraft('', '', {showSave: true})
 		await flushPromises()
-		const {editor} = wrapper.get('.ProseMirror').element as HTMLElement & {editor: Editor}
-		editor.commands.setContent('<p>hello</p>', {emitUpdate: true})
-		await flushPromises()
+		await type(wrapper, '<p>hello</p>')
 
 		await button(wrapper, 'Save').trigger('click')
 
@@ -76,6 +80,47 @@ describe('TipTap draft restore', () => {
 
 		expect(wrapper.get('.tiptap__editor').text()).toBe('typed')
 		expect(wrapper.find('.tiptap__unsaved').exists()).toBe(false)
+	})
+
+	it('offers a draft for an empty text too', async () => {
+		const wrapper = mountWithDraft('<p>typed</p>')
+		await flushPromises()
+		expect(wrapper.get('.tiptap__editor').text()).toBe('')
+		expect(wrapper.findComponent(TipTap).props('modelValue')).toBe('')
+
+		await button(wrapper, 'Bring it back').trigger('click')
+
+		expect(wrapper.findComponent(TipTap).props('modelValue')).toBe('<p>typed</p>')
+	})
+
+	it('brings a draft back below what was typed since', async () => {
+		const wrapper = mountWithDraft('<p>typed</p>', '<p>saved</p>')
+		await flushPromises()
+		await type(wrapper, '<p>saved and new</p>')
+
+		await button(wrapper, 'Bring it back').trigger('click')
+
+		expect(wrapper.findComponent(TipTap).props('modelValue')).toBe('<p>saved and new</p><p>typed</p>')
+		expect(localStorage.getItem('editorDraft-task-comment-1')).toBe('<p>saved and new</p><p>typed</p>')
+	})
+
+	it('goes back to the stored text on Escape and still offers the older draft', async () => {
+		const wrapper: VueWrapper = mountWithDraft('<p>typed</p>', '<p>saved</p>', {
+			enableDiscardShortcut: true,
+			onDiscard: () => wrapper.findComponent(TipTap).vm.$emit('update:modelValue', '<p>saved</p>'),
+		})
+		await flushPromises()
+		await button(wrapper, 'Edit').trigger('click')
+		await type(wrapper, '<p>thrown away</p>')
+
+		await wrapper.get('.ProseMirror').trigger('keydown', {key: 'Escape'})
+		await flushPromises()
+
+		expect(wrapper.get('.tiptap__editor').text()).toBe('saved')
+		expect(wrapper.find('.tiptap__editor-is-edit-enabled').exists()).toBe(false)
+		expect(wrapper.findComponent(TipTap).props('modelValue')).toBe('<p>saved</p>')
+		expect(localStorage.getItem('editorDraft-task-comment-1')).toBe('<p>typed</p>')
+		expect(wrapper.find('.tiptap__unsaved').exists()).toBe(true)
 	})
 
 	it('throws an offered draft away', async () => {

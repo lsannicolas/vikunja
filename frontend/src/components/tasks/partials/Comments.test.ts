@@ -26,8 +26,8 @@ vi.mock('vue-i18n', async importOriginal => ({
 vi.mock('@/components/input/AsyncEditor', () => ({
 	default: {
 		name: 'Editor',
-		props: ['modelValue'],
-		emits: ['update:modelValue', 'save'],
+		props: ['modelValue', 'storageKey', 'fillFromDraft'],
+		emits: ['update:modelValue', 'save', 'discard'],
 		template: '<div />',
 	},
 }))
@@ -100,6 +100,59 @@ describe('Comments', () => {
 		await flushPromises()
 
 		expect(saves()).toEqual([[1, 'one more'], [2, 'two more']])
+	})
+
+	it('sends one version of a comment at a time, each comment on its own', async () => {
+		const answers: ((value: unknown) => void)[] = []
+		sdk.taskCommentsUpdate.mockImplementation(() => new Promise(resolve => answers.push(resolve)))
+		const {wrapper, editors} = await mountComments()
+		for (const text of ['one more', 'one and more']) {
+			editors()[0].vm.$emit('update:modelValue', text)
+			editors()[0].vm.$emit('save')
+		}
+		editors()[1].vm.$emit('update:modelValue', 'two more')
+		wrapper.unmount()
+		await flushPromises()
+		expect(saves()).toEqual([[1, 'one more'], [2, 'two more']])
+
+		answers[0]({data: {id: 1, comment: 'one more'}})
+		await flushPromises()
+		expect(saves()).toEqual([[1, 'one more'], [2, 'two more'], [1, 'one and more']])
+		answers[1]({data: {id: 2, comment: 'two more'}})
+		answers[2]({data: {id: 1, comment: 'one and more'}})
+		await flushPromises()
+		expect(saves()).toHaveLength(3)
+	})
+
+	it('sends nothing of a comment that Escape threw away', async () => {
+		const {wrapper, editors} = await mountComments()
+		editors()[0].vm.$emit('update:modelValue', 'thrown away')
+		editors()[0].vm.$emit('discard')
+		await flushPromises()
+		expect(editors()[0].props('modelValue')).toBe('one')
+
+		wrapper.unmount()
+		await flushPromises()
+		expect(saves()).toEqual([])
+	})
+
+	it('keeps a draft of an edited comment until it is saved', async () => {
+		const {wrapper, editors} = await mountComments()
+		const keys = editors().map(editor => editor.props('storageKey'))
+		expect(new Set(keys).size).toBe(3)
+		expect(editors().map(editor => editor.props('fillFromDraft') ?? false)).toEqual([false, false, true])
+		const draft = `editorDraft-${keys[0]}`
+
+		sdk.taskCommentsUpdate.mockRejectedValueOnce(new Error('Failed to fetch'))
+		localStorage.setItem(draft, 'one more')
+		editors()[0].vm.$emit('update:modelValue', 'one more')
+		editors()[0].vm.$emit('save')
+		await flushPromises()
+		expect(localStorage.getItem(draft)).toBe('one more')
+
+		wrapper.unmount()
+		await flushPromises()
+		expect(localStorage.getItem(draft)).toBeNull()
 	})
 
 	it('forgets the draft of a posted comment, not what was typed since', async () => {

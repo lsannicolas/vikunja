@@ -241,6 +241,8 @@ const props = withDefaults(defineProps<{
 	enableMentions?: boolean,
 	projectId?: number,
 	storageKey?: string,
+	// Takes the draft in without asking. Only for a box with nothing stored behind it.
+	fillFromDraft?: boolean,
 }>(), {
 	uploadCallback: undefined,
 	isEditEnabled: true,
@@ -252,9 +254,10 @@ const props = withDefaults(defineProps<{
 	enableMentions: false,
 	projectId: 0,
 	storageKey: '',
+	fillFromDraft: false,
 })
 
-const emit = defineEmits(['save'])
+const emit = defineEmits(['save', 'discard'])
 
 provide(taskLinkCurrentProjectIdKey, computed(() => props.projectId || undefined))
 
@@ -280,18 +283,6 @@ const contentHasChanged = ref<boolean>(false)
 // To work around this, we're inserting an element first, then insert the image, then remove the element.
 const UPLOAD_PLACEHOLDER_ELEMENT = '<p>UPLOAD_PLACEHOLDER</p>'
 
-let lastSavedState = ''
-
-watch(
-	modelValue,
-	(newValue) => {
-		if (!contentHasChanged.value) {
-			lastSavedState = newValue
-		}
-	},
-	{ immediate: true },
-)
-
 watch(
 	internalMode,
 	mode => {
@@ -299,6 +290,21 @@ watch(
 			contentHasChanged.value = false
 		}
 	},
+)
+
+// Text a failed or interrupted save left behind. The stored text may be newer, so the person decides.
+const unsavedText = ref<string | null>(null)
+// The text as it last came in, to tell what was typed since.
+let incomingText = ''
+
+// The unsaved text from before the current edit. Typing overwrites it in the storage, so it is read before that.
+let draftBeforeEdit: string | null = null
+watch(
+	internalMode,
+	mode => {
+		if (mode === 'edit') draftBeforeEdit = loadEditorDraft(props.storageKey)
+	},
+	{flush: 'sync'},
 )
 
 const extensions: Extensions = createEditorExtensions({
@@ -388,6 +394,8 @@ watch(
 	value => {
 		if (!editor?.value) return
 
+		if (value === unsavedText.value) unsavedText.value = null
+
 		if (editor.value.getHTML() === value) {
 			return
 		}
@@ -421,29 +429,27 @@ function bubbleNow() {
 
 function bubbleSave() {
 	bubbleNow()
-	lastSavedState = editor.value?.getHTML() ?? ''
 
 	// The draft stays until the parent knows the save worked.
-	emit('save', lastSavedState)
+	emit('save', editor.value?.getHTML() ?? '')
 	if (isEditing.value) {
 		internalMode.value = 'preview'
 	}
 }
 
-function exitEditMode() {
-	editor.value?.commands.setContent(parseEditorHTML(editor.value, lastSavedState), {
-		...defaultSetContentOptions,
-		emitUpdate: false,
-	})
+async function exitEditMode() {
+	// Only this edit is thrown away, not what an earlier one left unsaved.
+	const kept = [...new Set([draftBeforeEdit, unsavedText.value])].filter(Boolean).join('')
+	saveEditorDraft(props.storageKey, kept)
 
-	// Clear draft from localStorage when discarding changes
-	if (props.storageKey) {
-		clearEditorDraft(props.storageKey)
-	}
+	// The parent puts back the text it has stored, which reaches the editor through modelValue.
+	emit('discard')
+	await nextTick()
 
 	if (isEditing.value) {
 		internalMode.value = 'preview'
 	}
+	offerUnsavedText(kept || null)
 }
 
 async function setEditIfApplicable(event: MouseEvent) {
@@ -634,11 +640,9 @@ onMounted(async () => {
 
 	await nextTick()
 
-	// Load draft from localStorage if available
-	if (props.storageKey) {
+	if (props.fillFromDraft) {
 		const draft = loadEditorDraft(props.storageKey)
 		if (draft && isEditorContentEmpty(modelValue.value)) {
-			// Only load draft if current content is empty
 			// Set content and force edit mode for immediate editing
 			editor.value?.commands.setContent(parseEditorHTML(editor.value, draft), {
 				...defaultSetContentOptions,
@@ -656,24 +660,29 @@ onMounted(async () => {
 	findUnsavedText()
 })
 
-// Text a failed or interrupted save left behind. The stored text may be newer, so the person decides.
-const unsavedText = ref<string | null>(null)
-watch(() => props.storageKey, findUnsavedText, {flush: 'post'})
+watch(() => [props.storageKey, props.isEditEnabled], findUnsavedText, {flush: 'post'})
 
 function findUnsavedText() {
-	const draft = props.storageKey && props.isEditEnabled ? loadEditorDraft(props.storageKey) : null
-	unsavedText.value = draft === modelValue.value || draft === editor.value?.getHTML() ? null : draft
+	offerUnsavedText(props.isEditEnabled ? loadEditorDraft(props.storageKey) : null)
+}
+
+function offerUnsavedText(text: string | null) {
+	unsavedText.value = text === modelValue.value || text === editor.value?.getHTML() ? null : text
 }
 
 function restoreUnsavedText() {
 	if (unsavedText.value === null || !editor.value) return
-	editor.value.commands.setContent(parseEditorHTML(editor.value, unsavedText.value), {
+	// What was typed on this page stays, with the old text below it.
+	const shown = editor.value.getHTML()
+	const typed = shown === incomingText || isEditorContentEmpty(shown) ? '' : shown
+	editor.value.commands.setContent(parseEditorHTML(editor.value, typed + unsavedText.value), {
 		...defaultSetContentOptions,
 		emitUpdate: false,
 	})
 	unsavedText.value = null
 	internalMode.value = 'edit'
 	bubbleNow()
+	draftBeforeEdit = editor.value.getHTML()
 	editor.value.commands.focus('end')
 }
 
@@ -681,6 +690,7 @@ function discardUnsavedText() {
 	// Typing since then has put a newer draft in its place.
 	if (unsavedText.value !== null) clearEditorDraft(props.storageKey, unsavedText.value)
 	unsavedText.value = null
+	draftBeforeEdit = null
 }
 
 onBeforeUnmount(() => {
@@ -695,6 +705,7 @@ function setModeAndValue(value: string) {
 		...defaultSetContentOptions,
 		emitUpdate: false,
 	})
+	incomingText = editor.value?.getHTML() ?? ''
 }
 
 // Replace the editor content with a reply draft (prefilled blockquote + empty

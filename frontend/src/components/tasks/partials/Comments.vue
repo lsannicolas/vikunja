@@ -110,9 +110,11 @@
 						:enable-discard-shortcut="true"
 						:enable-mentions="true"
 						:project-id="projectId"
+						:storage-key="commentDraftKey(taskId, c.id)"
 						initial-mode="preview"
 						@update:modelValue="value => changeComment(c, value)"
 						@save="saveComment(taskId, c.id, commentDrafts[c.id] ?? c.comment)"
+						@discard="discardComment(c)"
 					/>
 					<Reactions 
 						:model-value="c.reactions"
@@ -172,6 +174,7 @@
 								:enable-mentions="true"
 								:project-id="projectId"
 								:storage-key="commentStorageKey"
+								:fill-from-draft="true"
 								@save="addComment()"
 							/>
 						</div>
@@ -235,6 +238,7 @@ import {generateAttachmentUrl} from '@/helpers/attachments'
 import {useUploadAttachmentsMutation} from '@/client/queries/attachments'
 import {formatDateLong, formatDisplayDate} from '@/helpers/time/formatDate'
 import {clearEditorDraft} from '@/helpers/editorDraftStorage'
+import {saveInTurn, textOnItsWay} from '@/helpers/saveInTurn'
 import {getDisplayName} from '@/helpers/user'
 import {useConfigStore} from '@/stores/config'
 import {useAuthStore} from '@/stores/auth'
@@ -306,6 +310,7 @@ const actions = computed(() => {
 })
 
 const commentStorageKey = computed(() => `task-comment-${props.taskId}`)
+const commentDraftKey = (taskId: number, id: number) => `task-comment-${taskId}-${id}`
 
 const commentsRef = ref<HTMLElement | null>(null)
 const newCommentEditor = ref<{setReplyContent: (html: string) => Promise<void>} | null>(null)
@@ -441,6 +446,19 @@ function changeComment(comment: CommentResponse, text: string) {
 	delayedSaves.set(comment.id, setTimeout(() => saveComment(props.taskId, comment.id, text), 5000))
 }
 
+// Escape goes back to the text the server has, or is about to have.
+function discardComment({id, comment}: CommentResponse) {
+	cancelDelayedSave(id)
+	const storageKey = commentDraftKey(props.taskId, id)
+	const onItsWay = textOnItsWay(storageKey)
+	if (onItsWay === undefined) {
+		delete commentDrafts.value[id]
+		clearEditorDraft(storageKey, comment)
+	} else {
+		commentDrafts.value[id] = onItsWay
+	}
+}
+
 function toggleDelete(id: number) {
 	commentToDelete.value = id
 	showDeleteModal.value = true
@@ -470,10 +488,14 @@ async function saveComment(taskId: number, id: number, text: string) {
 	cancelDelayedSave(id)
 	if (!text) return
 	saving.value = id
+	const storageKey = commentDraftKey(taskId, id)
 	try {
-		await updateMutation.mutateAsync({taskId, id, comment: text})
+		await saveInTurn(storageKey, text, async () => {
+			await updateMutation.mutateAsync({taskId, id, comment: text})
+			clearEditorDraft(storageKey, text)
+			if (props.taskId === taskId && commentDrafts.value[id] === text) delete commentDrafts.value[id]
+		})
 		if (props.taskId !== taskId) return
-		if (commentDrafts.value[id] === text) delete commentDrafts.value[id]
 		saved.value = id
 		clearTimeout(savedTimeout)
 		savedTimeout = setTimeout(() => { saved.value = null }, 2000)
@@ -493,6 +515,7 @@ async function deleteComment(id: number | null) {
 		return
 	}
 	cancelDelayedSave(id)
+	clearEditorDraft(commentDraftKey(taskId, id))
 	delete commentDrafts.value[id]
 	if (props.taskId === taskId && commentToDelete.value === id) {
 		showDeleteModal.value = false

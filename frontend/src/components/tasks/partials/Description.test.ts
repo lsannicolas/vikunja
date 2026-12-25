@@ -18,7 +18,7 @@ vi.mock('@/components/input/AsyncEditor', () => ({
 	default: {
 		name: 'Editor',
 		props: ['modelValue'],
-		emits: ['update:modelValue', 'save'],
+		emits: ['update:modelValue', 'save', 'discard'],
 		template: '<div />',
 	},
 }))
@@ -30,7 +30,7 @@ enableAutoUnmount(afterEach)
 
 const DRAFT = 'editorDraft-task-description-5'
 
-function edit(text: string) {
+function mountDescription() {
 	const wrapper = shallowMount(Description, {
 		props: {modelValue: {id: 5, project_id: 1, title: 'Task', description: '<p>old</p>'}, canWrite: true},
 		global: {
@@ -40,12 +40,22 @@ function edit(text: string) {
 			stubs: {Icon: true},
 		},
 	})
-	const editor = wrapper.findComponent(Editor)
+	return {wrapper, editor: wrapper.findComponent(Editor)}
+}
+
+function type(editor: ReturnType<typeof mountDescription>['editor'], text: string) {
 	// The editor itself keeps the draft.
 	localStorage.setItem(DRAFT, text)
 	editor.vm.$emit('update:modelValue', text)
+}
+
+function edit(text: string) {
+	const {editor} = mountDescription()
+	type(editor, text)
 	editor.vm.$emit('save')
 }
+
+const sent = () => sdk.patchTasksRead.mock.calls.map(([{body}]) => body[0].value)
 
 describe('Description draft', () => {
 	beforeEach(() => {
@@ -76,5 +86,80 @@ describe('Description draft', () => {
 		edit('<p>newer</p>')
 		await flushPromises()
 		expect(localStorage.getItem(DRAFT)).toBeNull()
+	})
+})
+
+describe('Description saves', () => {
+	beforeEach(() => {
+		localStorage.clear()
+		sdk.patchTasksRead.mockReset()
+		vi.useFakeTimers()
+	})
+	afterEach(() => {
+		vi.useRealTimers()
+	})
+
+	it('sends one text at a time and the newest last, also after leaving', async () => {
+		const answers: ((value: unknown) => void)[] = []
+		sdk.patchTasksRead.mockImplementation(() => new Promise(resolve => answers.push(resolve)))
+		const {wrapper, editor} = mountDescription()
+		type(editor, '<p>first</p>')
+		editor.vm.$emit('save')
+		type(editor, '<p>second</p>')
+		editor.vm.$emit('save')
+		type(editor, '<p>third</p>')
+		wrapper.unmount()
+		await vi.advanceTimersByTimeAsync(10)
+		expect(sent()).toEqual(['<p>first</p>'])
+
+		answers[0]({data: {id: 5, description: '<p>first</p>'}})
+		await vi.advanceTimersByTimeAsync(10)
+		expect(sent()).toEqual(['<p>first</p>', '<p>third</p>'])
+		expect(localStorage.getItem(DRAFT)).toBe('<p>third</p>')
+
+		answers[1]({data: {id: 5, description: '<p>third</p>'}})
+		await vi.advanceTimersByTimeAsync(10)
+		expect(localStorage.getItem(DRAFT)).toBeNull()
+		expect(sent()).toHaveLength(2)
+	})
+
+	it('still sends the newest text when the one before it fails', async () => {
+		sdk.patchTasksRead.mockRejectedValueOnce(new Error('Failed to fetch'))
+		sdk.patchTasksRead.mockResolvedValue({data: {id: 5, description: '<p>second</p>'}})
+		const {editor} = mountDescription()
+		type(editor, '<p>first</p>')
+		editor.vm.$emit('save')
+		type(editor, '<p>second</p>')
+		editor.vm.$emit('save')
+		await vi.advanceTimersByTimeAsync(10)
+		expect(sent()).toEqual(['<p>first</p>', '<p>second</p>'])
+	})
+
+	it('sends nothing that Escape threw away and shows the stored text', async () => {
+		const {wrapper, editor} = mountDescription()
+		type(editor, '<p>thrown away</p>')
+		editor.vm.$emit('discard')
+		await vi.advanceTimersByTimeAsync(6000)
+		expect(editor.props('modelValue')).toBe('<p>old</p>')
+
+		wrapper.unmount()
+		await vi.advanceTimersByTimeAsync(10)
+		expect(sent()).toEqual([])
+	})
+
+	it('goes back to a text that is on its way when Escape is pressed', async () => {
+		let answer!: (value: unknown) => void
+		sdk.patchTasksRead.mockReturnValueOnce(new Promise(resolve => answer = resolve))
+		const {editor} = mountDescription()
+		type(editor, '<p>first</p>')
+		await vi.advanceTimersByTimeAsync(5000)
+		type(editor, '<p>thrown away</p>')
+		editor.vm.$emit('discard')
+		await vi.advanceTimersByTimeAsync(10)
+		expect(editor.props('modelValue')).toBe('<p>first</p>')
+
+		answer({data: {id: 5, description: '<p>first</p>'}})
+		await vi.advanceTimersByTimeAsync(6000)
+		expect(sent()).toEqual(['<p>first</p>'])
 	})
 })
