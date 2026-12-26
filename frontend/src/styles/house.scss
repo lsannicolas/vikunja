@@ -1,5 +1,5 @@
 // Fork (lsannicolas/vikunja): the house look, Lively, from lsannicolas/ui-kit.
-// ui-base.css is ui-kit's base.css, vendored byte for byte. global.scss imports it after Vikunja's own tokens, whose
+// ui-base.css is ui-kit's base.css, copied by its sync.sh and pinned in kit.lock. global.scss imports it after Vikunja's own tokens, whose
 // --border, --danger and --info would otherwise replace the kit's, and this file after it. This file maps Vikunja's own
 // tokens onto it and restyles the few surfaces whose colours are not tokens. Everything the fork changes about how
 // Vikunja looks lives here, so an upstream rebase only has to carry this file and its one import, plus two lines in

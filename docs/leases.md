@@ -91,7 +91,8 @@ Backend: `pkg/migration/20261212120000.go`, `pkg/models/leases.go` (+ test), `pk
 `pkg/webtests/leases_test.go`, `pkg/db/fixtures/lease*.yml`, and small hunks in `pkg/models/models.go`,
 `pkg/models/setup_tests.go`, `pkg/models/api_routes.go` and `pkg/routes/routes.go`.
 
-Frontend: `src/styles/ui-base.css` (ui-kit `base.css` from v0.5.0, vendored byte for byte; `global.scss` imports it
+Frontend: `src/styles/ui-base.css` (ui-kit's `base.css` with Slate's colours alone, written by its
+`sync.sh <this checkout> <tag>`; `kit.lock` holds the tag and the checksum, and the checks compare them; `global.scss` imports it
 after Vikunja's own tokens, so the kit's `--border`, `--danger` and `--info` win, and before `house.scss`),
 `src/styles/house.scss` (every restyle; it names no colour: `index.html` puts `data-app="slate"` on `<html>`, so every
 colour is Slate's identity in `base.css`, and `useColorScheme.ts` sets `data-ui-scheme` beside Vikunja's
