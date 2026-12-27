@@ -204,7 +204,7 @@ html:root {
 			color: var(--muted);
 
 			// Keep the 30px lens inside a full-height tap target.
-			@media (pointer: coarse) {
+			@media (pointer: coarse), (max-width: 767px) {
 				min-block-size: 44px;
 				margin-block: -7px;
 				border-block: 7px solid transparent;
@@ -878,5 +878,120 @@ html:root {
 	// The card is frosted, which lifts it over whatever stands before it: the X has to stand above.
 	.modal-dialog .modal-container > .close {
 		z-index: 1;
+	}
+}
+
+// Phone controls keep their icons, but the whole slot around each icon takes a tap.
+@media screen and (max-width: 767px) {
+	html:root {
+		:is(.navbar, .menu-container, .switch-view-container, .task-view, .bucket-header, .bottom-banners)
+			:is(button, a, select, input, textarea, [contenteditable="true"]) {
+			min-inline-size: 44px;
+			min-block-size: 44px;
+		}
+
+		.navbar {
+			--navbar-button-min-width: 44px;
+		}
+
+		.menu-container {
+			inline-size: min(100vw - 44px, 300px);
+
+			.menu-list :is(.navigation-item, li:has(> a)) {
+				block-size: auto;
+			}
+
+			.menu-list li > a,
+			.list-menu-link {
+				padding-block: 6px;
+				white-space: normal;
+				overflow-wrap: anywhere;
+			}
+
+			.navigation-item > :is(button, .dropdown) {
+				flex: none;
+				opacity: 1;
+			}
+
+			.navigation-item :is(.collapse-project-button, .menu-list-dropdown-trigger) {
+				padding: 0;
+				inline-size: 44px;
+				justify-content: center;
+			}
+
+			.collapse-project-button-placeholder {
+				inline-size: 44px;
+			}
+
+			.menu-bottom-link a {
+				display: inline-flex;
+				align-items: center;
+			}
+		}
+
+		.add-to-home-screen {
+			gap: 8px;
+			padding-inline: 12px 4px;
+			max-block-size: 40dvh;
+			overflow-y: auto;
+			overflow-wrap: anywhere;
+		}
+
+		// A fixed installation prompt would cover the last links in the drawer.
+		&:has(.menu-container.is-active) .add-to-home-screen {
+			display: none;
+		}
+
+		:is(.navbar, .menu-container, .switch-view-container, .task-view, .bucket-header) .dropdown-menu {
+			min-inline-size: min(12rem, 100vw - 16px);
+			max-inline-size: calc(100vw - 16px);
+		}
+
+		:is(.navbar, .menu-container, .switch-view-container, .task-view, .bucket-header) .dropdown-item,
+		.switch-view-dropdown-trigger {
+			white-space: normal;
+			overflow-wrap: anywhere;
+		}
+
+		.task-view {
+			.task-properties,
+			.subtitle {
+				display: flex;
+				flex-wrap: wrap;
+				align-items: center;
+				gap: 4px;
+			}
+
+			.task-properties {
+				flex-direction: row !important; // Override tw:flex-col.
+				inline-size: 100%;
+			}
+
+			.task-properties .close {
+				position: static;
+				margin-inline-start: auto;
+			}
+
+			.subtitle a {
+				display: inline-flex;
+				align-items: center;
+			}
+
+			.subtitle,
+			.heading .title {
+				overflow-wrap: anywhere;
+				white-space: normal;
+			}
+
+			// The toolbar measures its first row and puts everything else under More.
+			.editor-toolbar__row {
+				block-size: 48px; // Includes 2px for focus on either side.
+			}
+
+			.editor-toolbar__button {
+				block-size: 44px;
+				margin-inline-end: 0;
+			}
+		}
 	}
 }
