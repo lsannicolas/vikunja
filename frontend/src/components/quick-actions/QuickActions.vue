@@ -30,7 +30,6 @@
 					:class="{'is-loading': loading}"
 					:placeholder="placeholder"
 					@input="updateQuery"
-					@keyup="search"
 					@keydown.down.prevent="select(0, 0)"
 					@keyup.prevent.delete="unselectCmd"
 					@keydown.prevent.enter="onEnter"
@@ -141,6 +140,7 @@ import {useI18n} from 'vue-i18n'
 import {useRouter} from 'vue-router'
 
 import {useTasks} from '@/composables/useTasks'
+import {useWorkReference} from '@/client/queries/work'
 import {useQueries} from '@tanstack/vue-query'
 import {teamSearchQuery, useCreateTeamMutation} from '@/client/queries/teams'
 import type {Team as ITeam} from '@/client/generated'
@@ -219,9 +219,14 @@ const taskQuery = useTasks(
 	() => ({params: taskSearchParams.value ?? {}}),
 	{enabled: () => taskSearchParams.value !== null},
 )
-const foundTasks = computed(() => taskSearchParams.value
-	? taskQuery.tasks.value
-	: [])
+const exactCard = useWorkReference(() =>
+	selectedCmd.value === null && taskSearchParams.value?.q === query.value.trim() ? query.value : '',
+)
+const foundTasks = computed(() => {
+	const matches = taskSearchParams.value ? taskQuery.tasks.value : []
+	const card = exactCard.data.value
+	return card ? [card, ...matches.filter(task => task.id !== card.id)] : matches
+})
 
 const createTeamMutation = useCreateTeamMutation()
 
@@ -540,7 +545,7 @@ const teamQueries = useQueries({
 const foundTeams = computed(() => teamQueries.value.flatMap(result => result.data ?? []).map(team => ({...team, title: team.name ?? ''})))
 const teamSearchLoading = computed(() => teamQueries.value.some(result => result.isFetching))
 const loading = useDelayedLoading(() =>
-	taskQuery.isFetching.value ||
+	taskQuery.isFetching.value || exactCard.isFetching.value ||
 	projectList.isLoading ||
 	teamSearchLoading.value || createTeamMutation.isPending.value,
 )
@@ -550,9 +555,6 @@ const loading = useDelayedLoading(() =>
 // under the finger once tapping one commits the composition.
 function updateQuery(event: Event) {
 	query.value = (event.target as HTMLInputElement).value
-}
-
-function search() {
 	searchTasks()
 }
 

@@ -91,6 +91,20 @@ beforeEach(() => {
 	api.gate = Promise.resolve()
 })
 
+it('offers a jump to the existing comments only when there are comments', async () => {
+	api.item = {...item('doing', true), notes_count: 2}
+	api.leases = [CLAIM]
+	const w = await mountPanel()
+	await button(w, 'Comments (2)')!.trigger('click')
+	expect(w.emitted('comments')).toHaveLength(1)
+	expect(api.calls).toEqual([])
+	w.unmount()
+	api.item = item('doing', true)
+	const empty = await mountPanel()
+	expect(empty.text()).not.toContain('Comments')
+	empty.unmount()
+})
+
 describe("Release's confirm", () => {
 	beforeEach(() => {
 		api.item = item('doing', true)

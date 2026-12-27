@@ -310,7 +310,7 @@ describe('ProjectKanban', () => {
 	})
 
 	describe('the column limit', () => {
-		async function openLimit() {
+		async function openLimits() {
 			loadBoard.mockResolvedValue({data: {items: [buckets[0], buckets[1], {...buckets[2], limit: 5}]}})
 			const wrapper = await mountKanban({
 				BucketDraggable: DRAGGABLE_STUB,
@@ -319,13 +319,25 @@ describe('ProjectKanban', () => {
 			})
 			;(wrapper.vm as unknown as {showSetLimitInput: boolean}).showSetLimitInput = true
 			await nextTick()
-			// The stub opens every column's menu, the board knows the last field.
-			return wrapper.findAll('input[type=number]').at(-1)!
+			return wrapper.findAll('input[type=number]')
 		}
 		const sent = () => updateBucket.mock.calls.map(([{body}]) => body.limit)
 
+		it('saves two column limits edited before the first timer fires', async () => {
+			const [first, second] = await openLimits()
+			vi.useFakeTimers()
+			try {
+				await first.setValue('12')
+				await second.setValue('14')
+				await vi.advanceTimersByTimeAsync(3000)
+			} finally {
+				vi.useRealTimers()
+			}
+			expect(sent()).toEqual([12, 14])
+		})
+
 		it('sends nothing for a field that is only empty for a moment', async () => {
-			const input = await openLimit()
+			const input = (await openLimits()).at(-1)!
 			vi.useFakeTimers()
 			try {
 				await input.setValue('')
@@ -339,7 +351,7 @@ describe('ProjectKanban', () => {
 		})
 
 		it('is gone when the field is left empty', async () => {
-			const input = await openLimit()
+			const input = (await openLimits()).at(-1)!
 			await input.setValue('')
 			await input.trigger('keyup.enter')
 			await flushPromises()

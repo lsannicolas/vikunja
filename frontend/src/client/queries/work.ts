@@ -3,7 +3,7 @@
 import {queryOptions, useMutation, useQuery} from '@tanstack/vue-query'
 import {computed, type MaybeRefOrGetter, toValue} from 'vue'
 
-import type {Task} from '@/client/generated'
+import {tasksReadByIndex, type Task} from '@/client/generated'
 import {client} from '@/client/generated/client.gen'
 import {ApiError} from '@/client/problem'
 import {holderWords} from '@/components/leases/leaseText'
@@ -25,6 +25,27 @@ import {useMoveTaskMutation} from './taskMutations'
 
 // The Work project's identifier: its items are SL-1, SL-2, ...
 export const WORK_IDENTIFIER = 'SL'
+
+// An exact card number is a project index, not a task id or a word in its title.
+export function useWorkReference(text: () => string) {
+	return useQuery(computed(() => {
+		const index = Number(/^SL-([1-9]\d*)$/i.exec(text().trim())?.[1] ?? 0)
+		return queryOptions({
+			queryKey: ['work-reference', index],
+			enabled: index > 0 && Number.isSafeInteger(index),
+			retry: false,
+			staleTime: 0,
+			queryFn: async ({signal}) => {
+				const {data, response, error} = await tasksReadByIndex({
+					path: {project: WORK_IDENTIFIER, index}, signal, throwOnError: false,
+				})
+				if (response?.status === 404) return null
+				if (!data) throw error
+				return data
+			},
+		})
+	}))
+}
 
 export type WorkItem = {
 	id: number
