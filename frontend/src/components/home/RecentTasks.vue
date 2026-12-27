@@ -7,10 +7,15 @@
 		<h2>{{ $t('navigation.recent') }}</h2>
 		<menu class="menu-list">
 			<li
-				v-for="task in tasks"
-				:key="task.id"
+				v-for="{id, task} in tasks"
+				:key="id"
+				:aria-hidden="!task"
 			>
-				<RouterLink :to="{name: 'task.detail', params: {id: task.id}}">
+				<RouterLink
+					v-if="task"
+					:to="{name: 'task.detail', params: {id}}"
+					:title="task.title"
+				>
 					<bdi>{{ getTaskIdentifier(task) }}</bdi>
 					<bdi>{{ task.title }}</bdi>
 				</RouterLink>
@@ -38,7 +43,9 @@ const results = useQueries({
 		refetchOnMount: 'always' as const,
 	}))),
 })
-const tasks = computed(() => results.value.flatMap(result => result.data && !result.isError ? [result.data] : []))
+const tasks = computed(() => results.value.flatMap((result, index) =>
+	result.isError ? [] : [{id: recent.ids[index], task: result.data}],
+))
 
 watch(results, queries => {
 	if (!queries.some(query => query.isError)) return
@@ -60,13 +67,21 @@ watch(results, queries => {
 		font-size: var(--fs-meta);
 	}
 
+	li,
 	.menu-list li > a {
 		min-block-size: 44px;
+	}
+
+	.menu-list li > a {
 		padding-block: 6px;
 		padding-inline: 2rem 1rem; // Starts where the icons of the menu above start.
 		gap: var(--sp-2);
-		white-space: normal;
-		overflow-wrap: anywhere;
+	}
+
+	bdi {
+		overflow: hidden;
+		white-space: nowrap;
+		text-overflow: ellipsis;
 	}
 
 	bdi:first-child {

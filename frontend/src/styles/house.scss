@@ -882,10 +882,10 @@ html:root {
 }
 
 // Phone controls keep their icons, but the whole slot around each icon takes a tap.
-@media screen and (max-width: 767px) {
+@media (max-width: 767px), (pointer: coarse) {
 	html:root {
 		:is(.navbar, .menu-container, .switch-view-container, .task-view, .bucket-header, .bottom-banners)
-			:is(button, a, select, input, textarea, [contenteditable="true"]) {
+			:is(button, a, select, input, textarea, [contenteditable="true"]):not(.remove-assignee, input[type="checkbox"]) {
 			min-inline-size: 44px;
 			min-block-size: 44px;
 		}
@@ -894,6 +894,65 @@ html:root {
 			--navbar-button-min-width: 44px;
 			--navbar-icon-size: 20px;
 
+			.username {
+				max-inline-size: 20vw;
+				overflow: hidden;
+				text-overflow: ellipsis;
+				white-space: nowrap;
+			}
+		}
+
+		.menu-container {
+			.menu-list li > menu {
+				margin-inline: 16px 0;
+			}
+
+			.navigation-item > :is(button, .dropdown) {
+				flex: none;
+				opacity: 1;
+			}
+
+			.navigation-item :is(.collapse-project-button, .menu-list-dropdown-trigger) {
+				padding: 0;
+				inline-size: 44px;
+				align-items: center;
+				justify-content: center;
+			}
+
+			.navigation-item .collapse-project-button-placeholder {
+				inline-size: 44px;
+			}
+
+			.menu-bottom-link a {
+				display: inline-flex;
+				align-items: center;
+			}
+		}
+
+		.task-view {
+			.subtitle a,
+			.comment-permalink {
+				display: inline-flex;
+				align-items: center;
+				justify-content: center;
+			}
+
+			// The toolbar measures its first row and puts everything else under More.
+			.editor-toolbar__row {
+				block-size: 48px; // Includes 2px for focus on either side.
+			}
+
+			.editor-toolbar__button {
+				block-size: 44px;
+				margin-inline-end: 0;
+			}
+		}
+	}
+}
+
+@media screen and (max-width: 767px) {
+	html:root {
+		.navbar {
 			.menu-show-button::before,
 			.menu-show-button::after {
 				inline-size: 32px;
@@ -912,27 +971,6 @@ html:root {
 				padding-block: 6px;
 				white-space: normal;
 				overflow-wrap: anywhere;
-			}
-
-			.navigation-item > :is(button, .dropdown) {
-				flex: none;
-				opacity: 1;
-			}
-
-			.navigation-item :is(.collapse-project-button, .menu-list-dropdown-trigger) {
-				padding: 0;
-				inline-size: 44px;
-				align-items: center;
-				justify-content: center;
-			}
-
-			.collapse-project-button-placeholder {
-				inline-size: 44px;
-			}
-
-			.menu-bottom-link a {
-				display: inline-flex;
-				align-items: center;
 			}
 		}
 
@@ -988,25 +1026,28 @@ html:root {
 				margin-inline-start: auto;
 			}
 
-			.subtitle a {
-				display: inline-flex;
-				align-items: center;
-			}
-
 			.subtitle,
 			.heading .title {
 				overflow-wrap: anywhere;
 				white-space: normal;
 			}
 
-			// The toolbar measures its first row and puts everything else under More.
-			.editor-toolbar__row {
-				block-size: 48px; // Includes 2px for focus on either side.
+			.attachment {
+				grid-template-columns: min(8rem, 32%) minmax(0, 1fr);
+				column-gap: 8px;
 			}
 
-			.editor-toolbar__button {
-				block-size: 44px;
-				margin-inline-end: 0;
+			.attachment-info-column {
+				flex-wrap: nowrap;
+			}
+
+			.filename {
+				max-inline-size: 100%;
+			}
+
+			.attachment-info-meta,
+			.attachment-actions {
+				flex-wrap: wrap;
 			}
 		}
 	}
