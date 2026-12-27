@@ -5,6 +5,7 @@ import {QueryClient, VueQueryPlugin} from '@tanstack/vue-query'
 
 const sdk = vi.hoisted(() => ({
 	tasksBulkCreate: vi.fn(),
+	patchTasksRead: vi.fn(),
 	tasksRelationsCreate: vi.fn(),
 	labelsList: vi.fn(),
 	labelsCreate: vi.fn(),
@@ -223,13 +224,44 @@ describe('AddTask', () => {
 			expect(again).toEqual(first)
 		})
 
-		it('is another request once the lines were changed', async () => {
+		it('recovers the original task before applying an edited title', async () => {
 			const box = await addLost(202, 'Buy milk')
+			sdk.patchTasksRead.mockResolvedValue({data: {id: 1, title: 'Buy oat milk'}})
 			await box.get('textarea').setValue('Buy oat milk')
 			await enter(box)
 
 			const [first, again] = requests()
-			expect(again.id).not.toBe(first.id)
+			expect(again).toEqual(first)
+			expect(sdk.patchTasksRead).toHaveBeenCalledWith(expect.objectContaining({
+				path: {task: 1},
+				body: [{op: 'add', path: '/title', value: 'Buy oat milk'}],
+			}))
+			expect(typed(box)).toBe('')
+		})
+
+		it('keeps the edit and same create id if the rename fails across a reload', async () => {
+			const box = await addLost(211, 'Buy milk')
+			sdk.patchTasksRead.mockRejectedValueOnce(new TypeError('Failed to fetch'))
+			await box.get('textarea').setValue('Buy oat milk')
+			await enter(box)
+			expect(typed(box)).toBe('Buy oat milk')
+			box.unmount()
+			forgetUnsentTasks()
+			sdk.patchTasksRead.mockResolvedValue({data: {id: 1, title: 'Buy oat milk'}})
+			const next = mountBox(211)
+			await enter(next)
+			const [first, again, last] = requests()
+			expect(again).toEqual(first)
+			expect(last).toEqual(first)
+			expect(typed(next)).toBe('')
+		})
+
+		it('starts a fresh task after the draft was discarded', async () => {
+			const box = await addLost(212, 'Buy milk')
+			await box.get('textarea').setValue('')
+			await add(box, 'Buy bread')
+			await flushPromises()
+			expect(requests()[1].titles).toEqual(['Buy bread'])
 		})
 
 		it('is the same request with new lines typed below, which go in one of their own', async () => {

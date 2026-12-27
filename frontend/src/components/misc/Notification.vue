@@ -6,7 +6,7 @@
 			:max="2"
 			:ignore-duplicates="true"
 			:width="isMobile ? '100%' : 300"
-			:style="{bottom: `${bannersOffset}px`}"
+			:style="{bottom: `${bottomOffset}px`}"
 			class="global-notification"
 			role="status"
 			aria-live="polite"
@@ -77,8 +77,8 @@
 </template>
 
 <script lang="ts" setup>
-import {nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef} from 'vue'
-import {useElementBounding} from '@vueuse/core'
+import {computed, nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef} from 'vue'
+import {useElementBounding, useWindowSize} from '@vueuse/core'
 import {notify, type NotificationItem} from '@kyvg/vue3-notification'
 import {useIsMobile} from '@/composables/useIsMobile'
 import {useIsRtl} from '@/composables/useIsRtl'
@@ -95,11 +95,20 @@ const {left, right} = useElementBounding(useTemplateRef('group'))
 const bannersOffset = useBottomBannersOffset(() => ({left: left.value, right: right.value}))
 
 const teleportTarget = ref<string | HTMLElement>('body')
+const footer = ref<HTMLElement | null>(null)
+const {top: footerTop, height: footerHeight} = useElementBounding(footer)
+const {height: viewportHeight} = useWindowSize()
+const bottomOffset = computed(() => {
+	if (!isMobile.value || !footerHeight.value) return bannersOffset.value
+	return Math.max(bannersOffset.value, viewportHeight.value - footerTop.value)
+})
 let observer: MutationObserver | null = null
 
 function syncTeleportTarget() {
 	const dialogs = document.querySelectorAll<HTMLDialogElement>('dialog.modal-dialog[open]')
-	teleportTarget.value = dialogs.item(dialogs.length - 1) ?? 'body'
+	const dialog = dialogs.item(dialogs.length - 1)
+	teleportTarget.value = dialog ?? 'body'
+	footer.value = dialog?.querySelector<HTMLElement>('.modal-content > .card > .card-footer') ?? null
 }
 
 const actionTimers = new Map<NotificationItem['id'], ReturnType<typeof pausableTimeout>>()

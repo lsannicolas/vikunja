@@ -52,6 +52,30 @@ func TestRememberCreates(t *testing.T) {
 		return n
 	}
 
+	t.Run("create and attach in one transaction", func(t *testing.T) {
+		for _, tc := range []struct{ path, table, join, column string }{
+			{"/api/v2/labels?attach_to=", "labels", "label_tasks", "label_id"},
+			{"/api/v2/projects/1/tasks?relation=related&attach_to=", "tasks", "task_relations", "other_task_id"},
+		} {
+			body := `{"title":"atomic attachment"}`
+			for _, target := range []string{"9999999", "15", "1", "1"} {
+				rec := create(token, "linked", tc.path+target, body)
+				if target == "1" {
+					require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
+				} else {
+					require.Contains(t, []int{http.StatusForbidden, http.StatusNotFound}, rec.Code)
+				}
+			}
+			s := db.NewSession()
+			defer s.Close()
+			n, err := s.Table(tc.table).Where("title = ?", "atomic attachment").Count()
+			require.NoError(t, err)
+			assert.Equal(t, int64(1), n)
+			n, err = s.Table(tc.join).Where("task_id = ? AND "+tc.column+" IN (SELECT id FROM "+tc.table+" WHERE title = ?)", 1, "atomic attachment").Count()
+			require.NoError(t, err)
+			assert.Equal(t, int64(1), n)
+		}
+	})
 	t.Run("the same create sent again gets the first answer", func(t *testing.T) {
 		first := create(token, "a", "/api/v2/labels", `{"title":"sent again"}`)
 		again := create(token, "a", "/api/v2/labels", `{"title":"sent again"}`)

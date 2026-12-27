@@ -14,6 +14,7 @@ import type {QuickAddPrefill} from '@/helpers/quickAddPrefill'
 
 const sdk = vi.hoisted(() => ({
 	teamsList: vi.fn(async () => ({data: {items: []}})),
+	tasksReadByIndex: vi.fn(async () => ({data: {id: 17, index: 42, identifier: 'SL-42', title: 'Exact card'}})),
 	tasksList: vi.fn(async () => ({data: {items: []}})),
 	labelsList: vi.fn(async () => ({data: {items: [], total_pages: 1}})),
 	projectsList: vi.fn(async () => ({data: {items: [], total_pages: 1}})),
@@ -75,6 +76,16 @@ async function mountQuickActions(project: ProjectResponse | null, prefill: Quick
 describe('QuickActions', () => {
 	beforeEach(() => {
 		setActivePinia(createPinia())
+	})
+
+	it('looks up a pasted work number without waiting for a keyup', async () => {
+		const {wrapper} = await mountQuickActions(null)
+		await wrapper.get('input.input').setValue('sl-42')
+		await vi.waitFor(() => expect(sdk.tasksReadByIndex).toHaveBeenCalledWith(expect.objectContaining({
+			path: {project: 'SL', index: 42},
+		})))
+		await flushPromises()
+		expect(wrapper.findAll('.result-item-button')).toHaveLength(1)
 	})
 
 	it('opens without a current project', async () => {

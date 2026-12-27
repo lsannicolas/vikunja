@@ -100,6 +100,7 @@
 				v-if="project?.identifier === WORK_IDENTIFIER"
 				ref="claimPanel"
 				:task="task"
+				@comments="jumpToComments"
 			/>
 
 			<!-- Content and buttons -->
@@ -464,6 +465,7 @@
 					<!-- Comments -->
 					<Comments
 						:key="taskId"
+						tabindex="-1"
 						:can-write="canWrite"
 						:task-id="taskId"
 						:project-id="task.project_id"
@@ -1011,6 +1013,12 @@ function updateScrollable() {
 const showScrollToCommentsButton = computed(() => {
 	return isScrollable.value && !bottomMarkerVisible.value
 })
+
+function jumpToComments() {
+	const comments = taskViewContainer.value?.querySelector<HTMLElement>('.comments-container')
+	comments?.focus({preventScroll: true})
+	comments?.scrollIntoView({block: 'start'})
+}
 
 function scrollToBottom() {
 	if (!contentBottomMarker.value) {

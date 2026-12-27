@@ -149,6 +149,14 @@
 				{{ busy === 'clear' ? 'Clearing…' : 'Clear lapse' }}
 			</button>
 			<button
+				v-if="configStore.task_comments_enabled && item.notes_count > 0"
+				class="lease-btn"
+				type="button"
+				@click="emit('comments')"
+			>
+				Comments ({{ item.notes_count }})
+			</button>
+			<button
 				v-if="current"
 				class="lease-btn"
 				type="button"
@@ -199,6 +207,7 @@ import {useQuery} from '@tanstack/vue-query'
 import {computed, nextTick, ref, useId, useTemplateRef} from 'vue'
 
 import type {Task} from '@/client/generated'
+import {useConfigStore} from '@/stores/config'
 import {useExtendLeaseMutation, useReleaseLeaseMutation} from '@/client/queries/leases'
 import {useMoveTaskMutation} from '@/client/queries/taskMutations'
 import {
@@ -213,6 +222,8 @@ const props = defineProps<{
 	task: Task
 }>()
 
+const emit = defineEmits<{comments: []}>()
+const configStore = useConfigStore()
 const {now} = useGlobalNow()
 const taskId = computed(() => props.task.id ?? 0)
 const projectId = computed(() => props.task.project_id ?? 0)

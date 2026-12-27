@@ -9,6 +9,7 @@ import {
 } from '@/client/generated'
 import type {Label, LabelWritable} from '@/client/generated'
 import {queryClient} from '@/client/queryClient'
+import {invalidateTaskMembership, mapTaskEverywhere} from './taskCache'
 import {fetchAllPages} from './fetchAllPages'
 import {colorFromHex} from '@/helpers/color/colorFromHex'
 import {i18n} from '@/i18n'
@@ -101,15 +102,22 @@ function labelBody(label: CreateLabelInput): LabelWritable {
 
 export function createLabelMutationOptions() {
 	return mutationOptions({
-		mutationFn: async (label: CreateLabelInput) => {
-			const {data} = await labelsCreate({body: labelBody(label)})
+		mutationFn: async (label: CreateLabelInput & {taskId?: number}) => {
+			const query = label.taskId ? {format: 'html' as const, attach_to: label.taskId} : undefined
+			const {data} = await labelsCreate({body: labelBody(label), query})
 			return data
 		},
-		onSuccess: (created, _label, _context, {client}) => {
+		onSuccess: (created, {taskId}, _context, {client}) => {
+			if (taskId) mapTaskEverywhere(client, taskId, task => ({
+				...task,
+				labels: [...task.labels.filter(label => label.id !== created.id), created],
+			}))
 			client.setQueryData<Label[]>(labelKeys.all, current => current ? [...current, created] : current)
 		},
-		onSettled: (_data, _error, _label, _context, {client}) =>
+		onSettled: (_data, _error, label, _context, {client}) => Promise.all([
 			client.invalidateQueries({queryKey: labelKeys.all}),
+			label.taskId && invalidateTaskMembership(client, label.taskId, 'active'),
+		]),
 	})
 }
 

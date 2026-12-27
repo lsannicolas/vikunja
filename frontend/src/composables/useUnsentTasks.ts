@@ -19,6 +19,8 @@ export interface SendTry {
 	at: number
 	// What was made of the lines. Made anew, "in 2 hours" would be another task.
 	tasks?: Task[]
+	// A correction to a single unanswered line. Replay the original before editing it.
+	edited?: boolean
 }
 
 interface Box {
@@ -127,7 +129,18 @@ export function useUnsentTasks(list: MaybeRefOrGetter<number | undefined>) {
 	return {
 		typed: computed({
 			get: () => box.value.typed,
-			set: text => { box.value.typed = text },
+			set: text => {
+				const current = box.value
+				const attempt = current.tries.find(item => !onTheirWay.has(item.id) && item.text === current.typed)
+				if (attempt && !text.trim()) {
+					// Clearing the draft starts a different task.
+					current.tries = current.tries.filter(item => item !== attempt)
+				} else if (attempt?.tasks?.length === 1 && !text.includes('\n') && !attempt.text.includes('\n')) {
+					attempt.text = text
+					attempt.edited = true
+				}
+				current.typed = text
+			},
 		}),
 
 		/** Empties the box at once and puts back what `send` leaves over, also when the page is gone by then. */

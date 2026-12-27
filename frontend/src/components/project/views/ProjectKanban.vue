@@ -139,7 +139,7 @@
 													min="0"
 													@keyup.esc="() => showSetLimitInput = false"
 													@keyup.enter="() => {setBucketLimit(bucket.id, true); showSetLimitInput = false}"
-													@input="setBucketLimit(bucket.id)"
+													@input="setBucketLimit(bucket.id, false, $event.target as HTMLInputElement)"
 												>
 											</div>
 											<div class="control">
@@ -913,14 +913,12 @@ async function saveBucketLimit(bucketId: number, limit: number) {
 	}, saveBucketLimitMutation)
 }
 
-const setBucketLimitCancel = ref<ReturnType<typeof setTimeout> | null>(null)
+const limitTimers = new Map<number, ReturnType<typeof setTimeout>>()
 
-async function setBucketLimit(bucketId: number, now: boolean = false) {
-	if (setBucketLimitCancel.value !== null) {
-		clearTimeout(setBucketLimitCancel.value)
-	}
+async function setBucketLimit(bucketId: number, now = false, input = bucketLimitInputRef.value) {
+	clearTimeout(limitTimers.get(bucketId))
+	limitTimers.delete(bucketId)
 
-	const input = bucketLimitInputRef.value
 	// A lone "-" also reads as empty.
 	if (!input || input.validity.badInput) return
 	// Left empty means no limit.
@@ -930,7 +928,10 @@ async function setBucketLimit(bucketId: number, now: boolean = false) {
 		return saveBucketLimit(bucketId, limit)
 	}
 
-	setBucketLimitCancel.value = setTimeout(saveBucketLimit, 2500, bucketId, limit)
+	limitTimers.set(bucketId, setTimeout(() => {
+		limitTimers.delete(bucketId)
+		void saveBucketLimit(bucketId, limit)
+	}, 2500))
 }
 
 function isBucketFull(bucket: BucketResponse) {

@@ -203,6 +203,14 @@ html:root {
 			border-radius: var(--round);
 			color: var(--muted);
 
+			// Keep the 30px lens inside a full-height tap target.
+			@media (pointer: coarse) {
+				min-block-size: 44px;
+				margin-block: -7px;
+				border-block: 7px solid transparent;
+				background-clip: padding-box !important;
+			}
+
 			&:hover {
 				background: var(--lens-soft);
 				color: var(--fg);

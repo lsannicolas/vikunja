@@ -134,8 +134,9 @@ func labelsRead(ctx context.Context, in *struct {
 }
 
 func labelsCreate(ctx context.Context, in *struct {
-	Format string `query:"format" enum:"html,markdown" doc:"How rich-text fields are exchanged. See the API description."`
-	Body   models.Label
+	AttachTo int64  `query:"attach_to" minimum:"1" doc:"Also attach to this task in the same transaction (browser session only)."`
+	Format   string `query:"format" enum:"html,markdown" doc:"How rich-text fields are exchanged. See the API description."`
+	Body     models.Label
 }) (*singleBody[models.Label], error) {
 	a, err := authFromCtx(ctx)
 	if err != nil {
@@ -144,7 +145,9 @@ func labelsCreate(ctx context.Context, in *struct {
 	if err := convertToHTML(ctx, &in.Body.Description); err != nil {
 		return nil, translateDomainError(err)
 	}
-	if err := handler.DoCreate(ctx, &in.Body, a); err != nil {
+	if err := createWithLink(ctx, &in.Body, a, in.AttachTo, func() handler.CObject {
+		return &models.LabelTask{TaskID: in.AttachTo, LabelID: in.Body.ID}
+	}); err != nil {
 		return nil, translateDomainError(err)
 	}
 	convertToMarkdown(ctx, &in.Body.Description)
