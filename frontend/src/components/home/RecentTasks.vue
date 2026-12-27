@@ -55,14 +55,15 @@ watch(results, queries => {
 <style scoped lang="scss">
 .recent-tasks {
 	h2 {
-		margin-inline: 1rem;
+		margin-inline: 2rem 1rem;
 		color: var(--muted);
 		font-size: var(--fs-meta);
 	}
 
 	.menu-list li > a {
 		min-block-size: 44px;
-		padding: 6px 1rem;
+		padding-block: 6px;
+		padding-inline: 2rem 1rem; // Starts where the icons of the menu above start.
 		gap: var(--sp-2);
 		white-space: normal;
 		overflow-wrap: anywhere;
