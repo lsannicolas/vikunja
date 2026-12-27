@@ -13,7 +13,7 @@
 			>
 				<RouterLink
 					v-if="task"
-					:to="{name: 'task.detail', params: {id}}"
+					:to="{name: 'task.detail', params: {id: task.id}}"
 					:title="task.title"
 				>
 					<bdi>{{ getTaskIdentifier(task) }}</bdi>
