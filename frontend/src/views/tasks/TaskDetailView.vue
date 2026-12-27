@@ -681,6 +681,7 @@ import {unrefElement, useDebounceFn, useElementSize, useEventListener, useInters
 import {klona} from 'klona/lite'
 import isEqual from 'fast-deep-equal'
 
+import {useRecentTasksStore} from '@/stores/recentTasks'
 import {useTask} from '@/composables/useTask'
 import {getHexColor} from '@/helpers/task'
 import {createTaskDraft, undoRepeat} from '@/helpers/task'
@@ -790,6 +791,7 @@ const timeTrackingEnabled = computed(() => configStore.isProFeatureEnabled(PRO_F
 	&& !authStore.isLinkShareAuth)
 const baseStore = useBaseStore()
 
+const recent = useRecentTasksStore()
 const taskQuery = useTask(
 	() => props.taskId ?? 0,
 	() => [
@@ -1118,6 +1120,7 @@ function setActiveFields() {
 watch(taskQuery.task, async (loaded, previous) => {
 	if (!loaded) return
 	if (!previous || loaded.id !== previous.id) {
+		recent.open(loaded.id)
 		seedTask(loaded)
 		setActiveFields()
 	} else {
@@ -1133,7 +1136,12 @@ watch(taskQuery.task, async (loaded, previous) => {
 }, {immediate: true})
 watch(taskLoadError, loadError => {
 	switch (loadError?.action) {
+		case 'inTrash':
+		case 'projectInTrash':
+			recent.forget(props.taskId)
+			break
 		case 'notFound':
+			recent.forget(props.taskId)
 			router.replace({name: 'not-found'})
 			break
 		case 'report':
@@ -1284,6 +1292,7 @@ async function deleteTask() {
 			?? getDefaultProjectView(destinationProject.views, authStore.settings.frontend_settings.default_view)
 		viewId = view?.id
 		await deleteTaskMutation.mutateAsync(id)
+		recent.forget(id)
 	} catch {
 		return
 	}

@@ -174,12 +174,20 @@ async function createAndAddLabel(title: string) {
 	background-color: currentcolor;
 }
 
-// A 44 px target around the small cross, inside a 32 px tag.
 @media (pointer: coarse) {
 	.tag:not(.search-result) {
+		position: relative;
 		block-size: 32px;
 		margin: .4rem .25rem !important;
 		padding-inline-end: 0;
+
+		// On short labels the cross's transparent border reaches past the middle.
+		&::after {
+			content: '';
+			position: absolute;
+			inset-block: -6px;
+			inset-inline: 0 calc(50% - 1px);
+		}
 	}
 
 	.tag .delete {
