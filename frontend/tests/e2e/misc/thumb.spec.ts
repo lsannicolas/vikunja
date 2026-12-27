@@ -43,4 +43,6 @@ test('phone controls fit a thumb in the header, board, menu and task', async ({a
 	await check('.task-view')
 	const heading = page.locator('.task-properties')
 	await expect(heading).toHaveCSS('flex-direction', 'row')
+	await page.addStyleTag({content: 'html { font-size: 200% !important; }'})
+	await check('.task-view')
 })

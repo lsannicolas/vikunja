@@ -892,6 +892,12 @@ html:root {
 
 		.navbar {
 			--navbar-button-min-width: 44px;
+			--navbar-icon-size: 20px;
+
+			.menu-show-button::before,
+			.menu-show-button::after {
+				inline-size: 32px;
+			}
 		}
 
 		.menu-container {
@@ -916,6 +922,7 @@ html:root {
 			.navigation-item :is(.collapse-project-button, .menu-list-dropdown-trigger) {
 				padding: 0;
 				inline-size: 44px;
+				align-items: center;
 				justify-content: center;
 			}
 
@@ -954,6 +961,15 @@ html:root {
 		}
 
 		.task-view {
+			// With large text, the negative column gutters can outgrow the modal padding.
+			.columns {
+				margin-inline: max(-.75rem, -12px);
+
+				> .column {
+					padding-inline: min(.75rem, 12px);
+				}
+			}
+
 			.task-properties,
 			.subtitle {
 				display: flex;
