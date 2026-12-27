@@ -153,12 +153,12 @@ async function createAndAddLabel(title: string) {
 		return
 	}
 
-	const newLabel = await createLabelMutation.mutateAsync({
+	await createLabelMutation.mutateAsync({
+		taskId: props.taskId,
 		title,
 		hex_color: newLabelColor,
 	})
 	newLabelColor = getRandomColorHex()
-	await addLabel(newLabel, false)
 	success({message: t('task.label.addCreateSuccess')})
 }
 </script>

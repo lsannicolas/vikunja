@@ -307,6 +307,10 @@ async function addTaskRelation() {
 		other_task_id: newTaskRelation.task.id,
 		relation_kind: newTaskRelation.kind,
 	})
+	relationSaved()
+}
+
+function relationSaved() {
 	newTaskRelation.task = createTaskDraft()
 	newTaskRelation.kind = authStore.settings.frontend_settings.default_task_relation_type as IRelationKind
 	saved.value = true
@@ -342,9 +346,9 @@ async function removeTaskRelation() {
 }
 
 async function createAndRelateTask(title: string) {
-	const newTask = await createNewTask({title, project_id: props.projectId})
-	newTaskRelation.task = newTask
-	await addTaskRelation()
+	const taskId = props.taskId
+	await createNewTask({title, project_id: props.projectId}, {attach_to: taskId, relation: newTaskRelation.kind})
+	if (props.taskId === taskId) relationSaved()
 }
 
 async function toggleTaskDone(task: ITask) {

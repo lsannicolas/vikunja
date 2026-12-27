@@ -246,9 +246,11 @@ func tasksReadByIndex(ctx context.Context, in *struct {
 }
 
 func tasksCreate(ctx context.Context, in *struct {
-	Project int64  `path:"project" doc:"The numeric id of the project to create the task in."`
-	Format  string `query:"format" enum:"html,markdown" doc:"How rich-text fields are exchanged. See the API description."`
-	Body    models.Task
+	AttachTo int64               `query:"attach_to" minimum:"1" doc:"Also attach to this task in the same transaction (browser session only)."`
+	Relation models.RelationKind `query:"relation" doc:"Relation from the existing task to this new task, required with attach_to."`
+	Project  int64               `path:"project" doc:"The numeric id of the project to create the task in."`
+	Format   string              `query:"format" enum:"html,markdown" doc:"How rich-text fields are exchanged. See the API description."`
+	Body     models.Task
 }) (*singleBody[models.Task], error) {
 	a, err := authFromCtx(ctx)
 	if err != nil {
@@ -259,7 +261,9 @@ func tasksCreate(ctx context.Context, in *struct {
 	if err := convertToHTML(ctx, &task.Description); err != nil {
 		return nil, translateDomainError(err)
 	}
-	if err := handler.DoCreate(ctx, task, a); err != nil {
+	if err := createWithLink(ctx, task, a, in.AttachTo, func() handler.CObject {
+		return &models.TaskRelation{TaskID: in.AttachTo, OtherTaskID: task.ID, RelationKind: in.Relation}
+	}); err != nil {
 		return nil, translateDomainError(err)
 	}
 	if err := addPositionsToTasks(task); err != nil {

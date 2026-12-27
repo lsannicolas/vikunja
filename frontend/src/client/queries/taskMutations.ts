@@ -169,14 +169,17 @@ function cachedViewBuckets(client: QueryClient, project: number, view: number) {
 	return board?.buckets ?? client.getQueryData<Bucket[]>(bucketKeys.list(project, view))
 }
 
+export type NewTaskRelation = {attach_to: number, relation: NonNullable<TaskRelationWritable['relation_kind']>}
+
 export function createTaskMutationOptions() {
 	return contextMutationOptions({
-		mutationFn: async (task: Task & Required<Pick<Task, 'project_id'>>) => (await tasksCreate({
+		mutationFn: async (task: Task & Required<Pick<Task, 'project_id'>> & {link?: NewTaskRelation}) => (await tasksCreate({
+			...(task.link && {query: {format: 'html' as const, ...task.link}}),
 			path: {project: task.project_id},
 			body: taskWriteBody(task),
 		})).data,
 		onSuccess: (task, _input, client) => insertTaskIntoBoards(client, task),
-		onSettled: (_task, client) => invalidateTaskMembership(client, undefined, 'active'),
+		onSettled: (task, client) => invalidateTaskMembership(client, task.link?.attach_to, 'active'),
 	})
 }
 

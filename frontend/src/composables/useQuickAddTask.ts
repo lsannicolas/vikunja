@@ -2,6 +2,9 @@ import {computed} from 'vue'
 import {useRouter} from 'vue-router'
 import type {Task, Label} from '@/client/generated'
 import {
+	type NewTaskRelation,
+	useUpdateTaskMutation,
+	taskWriteBody,
 	useCreateTaskMutation,
 	useBulkCreateTasksMutation,
 	useAddTaskAssigneeMutation,
@@ -41,6 +44,7 @@ export function reportSkippedLabels(skipped: string[]) {
 export function useQuickAddTask() {
 	const create = useCreateTaskMutation()
 	const bulk = useBulkCreateTasksMutation()
+	const update = useUpdateTaskMutation()
 	const addAssignee = useAddTaskAssigneeMutation()
 	const addLabel = useAddTaskLabelMutation()
 	const createLabel = useCreateLabelMutation()
@@ -154,11 +158,11 @@ export function useQuickAddTask() {
 		)
 	}
 
-	async function createNewTask(input: Partial<Task>) {
+	async function createNewTask(input: Partial<Task>, link?: NewTaskRelation) {
 		const context = captureClientRequestContext()
 		const built = await build(input, context)
 		assertClientRequestContext(context)
-		const created = await create.mutateAsync({...built.task, project_id: built.task.project_id!})
+		const created = await create.mutateAsync({...built.task, project_id: built.task.project_id!, ...(link && {link})})
 		// The task exists by now. Failing here would have the caller offer to create it again.
 		try {
 			const {task, skipped} = await finishTask(created, built, context)
@@ -177,6 +181,23 @@ export function useQuickAddTask() {
 		const tasks = attempt?.tasks?.length === built.length ? attempt.tasks : built.map(item => item.task)
 		if (attempt) attempt.tasks = tasks
 		const result = await bulk.mutateAsync({tasks, sendId: attempt?.id})
+		// The idempotency key covers the body too. Recover the exact create, then
+		// patch only the changed fields. Keep the original request until both succeed.
+		if (attempt?.edited && tasks.length === 1 && result.tasks[0]?.id) {
+			const before = taskWriteBody(tasks[0])
+			const after = taskWriteBody(built[0].task)
+			const changes = Object.fromEntries(Object.entries(after).filter(([key, value]) =>
+				JSON.stringify(value) !== JSON.stringify(before[key as keyof typeof before]),
+			))
+			if (Object.keys(changes).length) {
+				assertClientRequestContext(context)
+				try {
+					result.tasks[0] = await update.mutateAsync({...changes, id: result.tasks[0].id})
+				} catch (error) {
+					return {...result, tasks: [null], error}
+				}
+			}
+		}
 		// What the server refused was not made, so the next try may turn out differently.
 		if (attempt) attempt.tasks = result.isUnanswered ? tasks.filter((_task, index) => !result.tasks[index]) : undefined
 		await runWrites(built.map((item, index) => ({item, index})), async ({item, index}) => {
