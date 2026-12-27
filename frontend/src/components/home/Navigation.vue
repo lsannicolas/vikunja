@@ -2,6 +2,7 @@
 	<aside
 		:class="{'is-active': baseStore.menuActive, 'is-resizing': isResizing}"
 		class="menu-container"
+		:inert="!baseStore.menuActive"
 		:style="{'--sidebar-width': sidebarWidthStyle}"
 	>
 		<nav
@@ -101,6 +102,8 @@
 			</menu>
 		</nav>
 
+		<RecentTasks v-if="baseStore.menuActive" />
+
 		<Loading
 			v-if="projectList.isLoading"
 			variant="small"
@@ -158,6 +161,7 @@ import {computed} from 'vue'
 
 import {SHORTCUTS} from '@/constants/shortcuts'
 import PoweredByLink from '@/components/home/PoweredByLink.vue'
+import RecentTasks from '@/components/home/RecentTasks.vue'
 import Logo from '@/components/home/Logo.vue'
 import Loading from '@/components/misc/Loading.vue'
 

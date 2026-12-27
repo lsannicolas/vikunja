@@ -46,3 +46,53 @@ test('phone controls fit a thumb in the header, board, menu and task', async ({a
 	await page.addStyleTag({content: 'html { font-size: 200% !important; }'})
 	await check('.task-view')
 })
+
+test('Recent opens the last five distinct tasks by keyboard across reloads', async ({authenticatedPage: page}) => {
+	const [project] = await ProjectFactory.create(1, {identifier: 'SL'})
+	await TaskFactory.create(6, {project_id: project.id, title: (id: number) => `مواعيد 🌱 ${id}${id === 3 ? 'a'.repeat(120) : ''}`})
+	for (const id of [1, 2, 3, 4, 5, 6, 2]) {
+		await page.goto(`/tasks/${id}`)
+		await expect(page.locator('.task-view h1')).toContainText(String(id))
+	}
+	await page.goto('/')
+	await page.locator('.menu-show-button').click()
+	const recent = page.getByRole('navigation', {name: 'Recent'})
+	const links = recent.getByRole('link')
+	await expect(links).toHaveCount(5)
+	await expect(links).toHaveText([2, 6, 5, 4, 3].map(id => new RegExp(`SL-${id}.*مواعيد 🌱 ${id}`)))
+	await page.addStyleTag({content: 'html { font-size: 200% !important; }'})
+	expect(await page.locator('.menu-container').evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0)
+	await links.first().press('Enter')
+	await expect(page.locator('.task-view h1')).toContainText('مواعيد 🌱 2')
+})
+
+test('desktop Recent drops missing and forbidden tasks but retries a temporary failure', async ({authenticatedPage: page}) => {
+	await page.setViewportSize({width: 1440, height: 900})
+	const [project] = await ProjectFactory.create(1, {identifier: 'SL'})
+	await TaskFactory.create(3, {project_id: project.id, title: (id: number) => `Visit ${id}`})
+	for (const id of [1, 2, 3]) {
+		await page.goto(`/tasks/${id}`)
+		await expect(page.locator('.task-view h1')).toHaveText(`Visit ${id}`)
+	}
+
+	const attempted: number[] = []
+	const reads = /\/api\/v2\/tasks\/([123])(?:\?|$)/
+	await page.route(reads, route => {
+		const id = Number(route.request().url().match(reads)?.[1])
+		attempted.push(id)
+		return route.fulfill({status: [0, 403, 404, 500][id], json: {detail: 'unavailable'}})
+	})
+	await page.goto('/')
+	await expect.poll(() => [...attempted].sort()).toEqual([1, 2, 3])
+	await expect.poll(() => page.evaluate(() => {
+		const key = Object.keys(localStorage).find(k => k.startsWith('recentTasks:'))
+		return key && localStorage.getItem(key)
+	})).toBe('[3]')
+	await expect(page.locator('.global-notification .vue-notification')).toHaveCount(0)
+	await page.unroute(reads)
+	await page.reload()
+	const links = page.getByRole('navigation', {name: 'Recent'}).getByRole('link')
+	await expect(links).toHaveCount(1)
+	await expect(links).toContainText('Visit 3')
+	expect(await page.locator('.top-menu .menu-list a[href="/"]').evaluate(el => el.clientHeight)).toBe(42)
+})

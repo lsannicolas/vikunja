@@ -1,0 +1,78 @@
+<template>
+	<nav
+		v-if="tasks.length"
+		class="menu recent-tasks"
+		:aria-label="$t('navigation.recent')"
+	>
+		<h2>{{ $t('navigation.recent') }}</h2>
+		<menu class="menu-list">
+			<li
+				v-for="task in tasks"
+				:key="task.id"
+			>
+				<RouterLink :to="{name: 'task.detail', params: {id: task.id}}">
+					<bdi>{{ getTaskIdentifier(task) }}</bdi>
+					<bdi>{{ task.title }}</bdi>
+				</RouterLink>
+			</li>
+		</menu>
+	</nav>
+</template>
+
+<script setup lang="ts">
+import {computed, watch} from 'vue'
+import {useQueries, useQueryClient} from '@tanstack/vue-query'
+import {taskKeys, taskQuery} from '@/client/queries/tasks'
+import {getTaskIdentifier} from '@/helpers/task'
+import {useRecentTasksStore} from '@/stores/recentTasks'
+import {taskLoadErrorAction} from '@/views/tasks/taskDetailError'
+
+const recent = useRecentTasksStore()
+const client = useQueryClient()
+const results = useQueries({
+	queries: computed(() => recent.ids.map(id => ({
+		...taskQuery(id),
+		meta: {handlesError: true},
+		retry: false,
+		refetchOnWindowFocus: 'always' as const,
+		refetchOnMount: 'always' as const,
+	}))),
+})
+const tasks = computed(() => results.value.flatMap(result => result.data && !result.isError ? [result.data] : []))
+
+watch(results, queries => {
+	if (!queries.some(query => query.isError)) return
+	// Match by key, since a visit in another tab may have reordered the list.
+	for (const id of recent.ids) {
+		const error = client.getQueryState(taskKeys.detail(id))?.error
+		if (error && ['notFound', 'inTrash', 'projectInTrash'].includes(taskLoadErrorAction(error).action)) {
+			recent.forget(id)
+		}
+	}
+}, {immediate: true})
+</script>
+
+<style scoped lang="scss">
+.recent-tasks {
+	h2 {
+		margin-inline: 1rem;
+		color: var(--muted);
+		font-size: var(--fs-meta);
+	}
+
+	.menu-list li > a {
+		min-block-size: 44px;
+		padding: 6px 1rem;
+		gap: var(--sp-2);
+		white-space: normal;
+		overflow-wrap: anywhere;
+	}
+
+	bdi:first-child {
+		flex: none;
+		max-inline-size: 40%;
+		color: var(--muted);
+		font-size: var(--fs-meta);
+	}
+}
+</style>
