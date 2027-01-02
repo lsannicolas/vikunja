@@ -1,8 +1,4 @@
 <template>
-	<div
-		class="ui-aura"
-		aria-hidden="true"
-	/>
 	<Ready>
 		<template v-if="isQuickAddMode && authStore.authUser">
 			<QuickAddOverlay />

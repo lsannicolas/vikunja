@@ -73,6 +73,6 @@ const itemRef = computed(() => getTaskIdentifier(props.task))
 
 .work-ref {
 	color: var(--muted);
-	font: 500 var(--fs-label) / 1.4 var(--mono);
+	font: 500 var(--fs-label) / 1.4 var(--sans);
 }
 </style>
