@@ -69,7 +69,6 @@
 	--code: var(--accent);
 }
 
-// The ground: <html> carries it and the glow (.ui-aura, first in App.vue) lies over it; nothing above paints a slab.
 html {
 	background: var(--bg);
 	color: var(--fg);
@@ -88,15 +87,25 @@ h1, h2, h3, h4, .title, .subtitle {
 
 // html:root lifts these over the components' scoped rules ([data-v] adds an attribute to theirs).
 html:root {
-	// The top bar: clear glass that holds only controls and names.
 	.navbar {
 		background: var(--glass);
 		backdrop-filter: var(--glass-filter);
 		box-shadow: var(--glass-shadow);
+
+		@media (min-width: 1100px) {
+			background: var(--bg);
+			border-block-end: 1px solid var(--line);
+			box-shadow: none;
+			backdrop-filter: none;
+		}
 	}
 
 	.project-title {
 		font: 600 20px / 1.2 var(--disp);
+
+		@media (min-width: 1100px) {
+			font-size: 28px;
+		}
 	}
 
 	// The sidebar is part of the solid page on desktop, and a floating glass drawer on narrow screens.
@@ -247,10 +256,8 @@ html:root {
 		font: 600 var(--fs-label) / 1.4 var(--sans);
 	}
 
-	// Kanban: columns are soft panes, cards solid.
 	.kanban .bucket {
-		background: var(--soft);
-		border-radius: var(--r-lg);
+		background: transparent;
 
 		// A folded column keeps Vikunja's negative margin, so in the row it takes only its header's width.
 		&:not(.is-collapsed) {
@@ -264,7 +271,7 @@ html:root {
 
 		// Cards scroll under the foot, so it is the column's own colour, solid: see-through, its words lay over theirs.
 		.bucket-footer {
-			background: linear-gradient(var(--soft), var(--soft)) var(--bg);
+			background: var(--bg);
 			box-shadow: none;
 		}
 
@@ -303,7 +310,7 @@ html:root {
 		line-height: 1.4;
 	}
 
-	// Loading: the board's own shape, still (the glow is the one thing that loops). A failed load says so in the pane.
+	// Loading: the board's own shape, still. A failed load says so in the pane.
 	.kanban-skeleton {
 		margin: 0;
 		padding: 0;
@@ -427,7 +434,7 @@ html:root {
 		}
 	}
 
-	// Task detail modals use --site-background upstream, which is transparent here for the ground glow.
+	// Task detail modals use --site-background upstream, which is transparent here.
 	.modal-content .task-view-container.is-modal .task-view {
 		background: var(--glass-dense) !important;
 		backdrop-filter: var(--glass-filter);
@@ -464,7 +471,7 @@ html:root {
 		border-radius: 0 0 var(--r-lg) var(--r-lg);
 	}
 
-	// .navbar already carries backdrop-filter (a backdrop root), so a nested glass dropdown cannot blur the page
+	// On narrow screens .navbar carries backdrop-filter (a backdrop root), so a nested glass dropdown cannot blur the page
 	// below the bar (and DESIGN.md forbids glass on glass); keep navbar menus solid.
 	.navbar .dropdown-content {
 		background: var(--panel) !important;
